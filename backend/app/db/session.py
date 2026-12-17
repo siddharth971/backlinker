@@ -3,18 +3,35 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
+
+_SET_RLS_SQL = text(
+    "SELECT "
+    "set_config('app.current_organization_id', :org_id, true), "
+    "set_config('app.current_user_id', :user_id, true), "
+    "set_config('app.is_super_admin', :is_super_admin, true), "
+    "set_config('app.invitation_token_hash', :invite_hash, true)"
+)
+
+
+@event.listens_for(Session, "after_begin")
+def _apply_rls_on_transaction_begin(session: Session, _transaction, connection) -> None:
+    """Re-apply session RLS context automatically whenever a new transaction begins."""
+    ctx = session.info.get("rls_context")
+    if ctx:
+        connection.execute(_SET_RLS_SQL, ctx)
 
 
 def get_async_engine() -> AsyncEngine:
@@ -56,24 +73,20 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 async def apply_rls_context(
     session: AsyncSession,
     *,
-    organization_id: UUID | None = None,
-    user_id: UUID | None = None,
+    organization_id: UUID | str | None = None,
+    user_id: UUID | str | None = None,
     is_super_admin: bool = False,
+    invitation_token_hash: str | None = None,
 ) -> None:
     """Bind transaction-local PostgreSQL RLS context variables using set_config(..., true)."""
-    await session.execute(
-        text(
-            "SELECT "
-            "set_config('app.current_organization_id', :org_id, true), "
-            "set_config('app.current_user_id', :user_id, true), "
-            "set_config('app.is_super_admin', :is_super_admin, true)"
-        ),
-        {
-            "org_id": str(organization_id) if organization_id else "",
-            "user_id": str(user_id) if user_id else "",
-            "is_super_admin": "true" if is_super_admin else "false",
-        },
-    )
+    ctx = {
+        "org_id": str(organization_id) if organization_id else "",
+        "user_id": str(user_id) if user_id else "",
+        "is_super_admin": "true" if is_super_admin else "false",
+        "invite_hash": invitation_token_hash or "",
+    }
+    session.sync_session.info["rls_context"] = ctx
+    await session.execute(_SET_RLS_SQL, ctx)
 
 
 async def dispose_engine() -> None:

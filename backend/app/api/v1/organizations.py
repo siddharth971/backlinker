@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -407,9 +407,11 @@ async def accept_invitation(
     db: AsyncSession = Depends(get_db),
 ) -> OrganizationResponse:
     token_digest = hash_token(token)
-    await db.execute(
-        text("SELECT set_config('app.invitation_token_hash', :token_hash, true)"),
-        {"token_hash": token_digest},
+    await apply_rls_context(
+        db,
+        user_id=current_user.id,
+        is_super_admin=current_user.is_super_admin,
+        invitation_token_hash=token_digest,
     )
     invitation = (
         await db.execute(

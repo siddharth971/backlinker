@@ -127,6 +127,7 @@ services:
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_API_BASE_URL: /api/v1
+        INTERNAL_API_URL: http://backend:8000
     restart: unless-stopped
     environment:
       INTERNAL_API_URL: http://backend:8000
