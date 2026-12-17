@@ -73,6 +73,7 @@ describe("runAutonomousPipeline", () => {
       sitemapOptions: { fetchFn: fakeFetch, allowPrivateUrls: true },
       discoveryOptions: { fetchFn: fakeFetch },
       crawlOptions: { fetchFn: fakeFetch, allowPrivateUrls: true },
+      engineOptions: { fetchFn: fakeFetch, allowPrivateUrls: true, serperApiKey: null },
     });
 
     assert.equal(result.skipped, false);
@@ -81,11 +82,17 @@ describe("runAutonomousPipeline", () => {
       assert.equal(result.backlinksFound, 1);
       assert.equal(result.newBacklinks, 1);
       assert.equal(result.auditRun.liveCount, 1);
+      assert.ok(result.engineResult.tasksCount >= 1);
     }
 
     const refreshed = await prisma.project.findUnique({
       where: { id: project.id },
-      include: { sitePages: true, backlinks: true, autopilotLogs: true },
+      include: {
+        sitePages: true,
+        backlinks: true,
+        autopilotLogs: true,
+        improvementTasks: true,
+      },
     });
 
     assert.ok(refreshed);
@@ -95,6 +102,7 @@ describe("runAutonomousPipeline", () => {
     assert.equal(refreshed.sitePages[0]?.title, "Autotest Guide");
     assert.equal(refreshed.backlinks.length, 1);
     assert.equal(refreshed.backlinks[0]?.status, "LIVE");
-    assert.equal(refreshed.autopilotLogs.length, 4);
+    assert.equal(refreshed.autopilotLogs.length, 5);
+    assert.ok(refreshed.improvementTasks.length >= 1);
   });
 });

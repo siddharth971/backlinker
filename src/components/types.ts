@@ -1,3 +1,32 @@
+export type {
+  AnchorHealthSummary,
+  PipelineSummary,
+} from "@/lib/improvement-engine";
+export type {
+  BrokenOutboundLink,
+  InternalBooster,
+  LinkIssue,
+  LinkProspect,
+  OutreachPitch,
+} from "@/lib/link-improver";
+
+export interface ImprovementTaskItem {
+  id: string;
+  projectId: string;
+  taskKey: string;
+  category: string;
+  priority: string;
+  impactScore: number;
+  title: string;
+  description: string;
+  targetUrl: string | null;
+  sourceUrl: string | null;
+  actionLabel: string | null;
+  actionPayload: string | null;
+  status: string;
+  updatedAt: string;
+}
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -79,6 +108,28 @@ export interface BacklinkItem {
   createdAt: string;
 }
 
+export interface LinkOptimizationItem {
+  id: string;
+  projectId: string;
+  targetUrl: string;
+  httpStatus: number | null;
+  title: string | null;
+  metaDescription: string | null;
+  h1: string | null;
+  canonicalUrl: string | null;
+  robotsDirective: string | null;
+  hasSchemaOrg: boolean;
+  wordCount: number;
+  linkabilityScore: number;
+  issuesJson: string;
+  internalBoostersJson: string;
+  brokenOutboundJson: string;
+  outreachPitchesJson: string;
+  prospectsJson: string;
+  prospectQueriesJson: string;
+  updatedAt: string;
+}
+
 export interface ProjectDetailResponse {
   project: {
     id: string;
@@ -91,6 +142,8 @@ export interface ProjectDetailResponse {
     autopilotStatus: string;
     autopilotMessage: string | null;
     nextRunAt: string | null;
+    pipelineSummaryJson: string | null;
+    anchorHealthJson: string | null;
     createdAt: string;
     auditRuns: Array<{
       id: string;
@@ -106,6 +159,8 @@ export interface ProjectDetailResponse {
   backlinks: BacklinkItem[];
   sitePages: SitePageItem[];
   autopilotLogs: AutopilotLogItem[];
+  linkOptimizations: LinkOptimizationItem[];
+  improvementTasks: ImprovementTaskItem[];
   summary: {
     total: number;
     sitePagesCount: number;

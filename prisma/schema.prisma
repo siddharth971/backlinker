@@ -8,24 +8,77 @@ datasource db {
 }
 
 model Project {
-  id                       String         @id @default(cuid())
+  id                       String             @id @default(cuid())
   name                     String
   domain                   String
   sitemapUrl               String?
   lastDiscoveredAt         DateTime?
-  autopilotEnabled         Boolean        @default(true)
-  autopilotIntervalMinutes Int            @default(360)
-  autopilotStatus          String         @default("IDLE")
+  autopilotEnabled         Boolean            @default(true)
+  autopilotIntervalMinutes Int                @default(360)
+  autopilotStatus          String             @default("IDLE")
   autopilotMessage         String?
   nextRunAt                DateTime?
-  createdAt                DateTime       @default(now())
-  updatedAt                DateTime       @updatedAt
+  pipelineSummaryJson      String?
+  anchorHealthJson         String?
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
   backlinks                Backlink[]
   auditRuns                AuditRun[]
   sitePages                SitePage[]
   autopilotLogs            AutopilotLog[]
+  linkOptimizations        LinkOptimization[]
+  improvementTasks         ImprovementTask[]
 
   @@index([domain])
+}
+
+model LinkOptimization {
+  id                   String   @id @default(cuid())
+  projectId            String
+  project              Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  targetUrl            String
+  httpStatus           Int?
+  title                String?
+  metaDescription      String?
+  h1                   String?
+  canonicalUrl         String?
+  robotsDirective      String?
+  hasSchemaOrg         Boolean  @default(false)
+  wordCount            Int      @default(0)
+  linkabilityScore     Int      @default(0)
+  issuesJson           String   @default("[]")
+  internalBoostersJson String   @default("[]")
+  brokenOutboundJson   String   @default("[]")
+  outreachPitchesJson  String   @default("[]")
+  prospectsJson        String   @default("[]")
+  prospectQueriesJson  String   @default("[]")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([projectId, targetUrl])
+  @@index([projectId, updatedAt])
+}
+
+model ImprovementTask {
+  id            String   @id @default(cuid())
+  projectId     String
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  taskKey       String
+  category      String
+  priority      String
+  impactScore   Int      @default(50)
+  title         String
+  description   String
+  targetUrl     String?
+  sourceUrl     String?
+  actionLabel   String?
+  actionPayload String?
+  status        String   @default("OPEN")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([projectId, taskKey])
+  @@index([projectId, status, impactScore])
 }
 
 model AutopilotLog {

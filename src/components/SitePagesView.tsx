@@ -20,6 +20,7 @@ interface SitePagesViewProps {
   discovering: boolean;
   onRunDiscover: () => void;
   onFilterBacklinksForUrl: (pageUrl: string) => void;
+  onImproveUrl: (pageUrl: string) => void;
 }
 
 function safeParseArray(json: string | null): string[] {
@@ -40,6 +41,7 @@ export function SitePagesView({
   discovering,
   onRunDiscover,
   onFilterBacklinksForUrl,
+  onImproveUrl,
 }: SitePagesViewProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -180,6 +182,17 @@ export function SitePagesView({
                       {page.internalLinksCount ?? 0} / {page.externalLinksCount ?? 0}
                     </span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onImproveUrl(page.url);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Improve Link
+                  </button>
                   <button
                     type="button"
                     onClick={(e) => {

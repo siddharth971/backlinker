@@ -25,21 +25,30 @@ export async function GET(
     return NextResponse.json({ error: "Project not found" }, { status: 404 });
   }
 
-  const [allBacklinks, sitePages, autopilotLogs] = await Promise.all([
-    prisma.backlink.findMany({
-      where: { projectId },
-      orderBy: [{ domainRating: "desc" }, { createdAt: "desc" }],
-    }),
-    prisma.sitePage.findMany({
-      where: { projectId },
-      orderBy: [{ wordCount: "desc" }, { createdAt: "asc" }],
-    }),
-    prisma.autopilotLog.findMany({
-      where: { projectId },
-      orderBy: { createdAt: "desc" },
-      take: 25,
-    }),
-  ]);
+  const [allBacklinks, sitePages, autopilotLogs, linkOptimizations, improvementTasks] =
+    await Promise.all([
+      prisma.backlink.findMany({
+        where: { projectId },
+        orderBy: [{ domainRating: "desc" }, { createdAt: "desc" }],
+      }),
+      prisma.sitePage.findMany({
+        where: { projectId },
+        orderBy: [{ wordCount: "desc" }, { createdAt: "asc" }],
+      }),
+      prisma.autopilotLog.findMany({
+        where: { projectId },
+        orderBy: { createdAt: "desc" },
+        take: 25,
+      }),
+      prisma.linkOptimization.findMany({
+        where: { projectId },
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.improvementTask.findMany({
+        where: { projectId },
+        orderBy: [{ impactScore: "desc" }, { createdAt: "desc" }],
+      }),
+    ]);
 
   const filtered = allBacklinks.filter((b) => {
     if (status && status !== "ALL") {
@@ -93,6 +102,8 @@ export async function GET(
     backlinks: filtered,
     sitePages,
     autopilotLogs,
+    linkOptimizations,
+    improvementTasks,
     summary: {
       total: allBacklinks.length,
       sitePagesCount: sitePages.length,

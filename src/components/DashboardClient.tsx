@@ -15,6 +15,7 @@ import {
   FileText,
   Globe,
   KeyRound,
+  Layers,
   Link2,
   Play,
   Plus,
@@ -27,6 +28,8 @@ import {
 import { BacklinkInspector } from "./BacklinkInspector";
 import { GoogleBrowserModal } from "./GoogleBrowserModal";
 import { ImportModal } from "./ImportModal";
+import { ImprovementPipelineView } from "./ImprovementPipelineView";
+import { LinkImproverView } from "./LinkImproverView";
 import { NewProjectModal } from "./NewProjectModal";
 import { SettingsModal } from "./SettingsModal";
 import { SitePagesView } from "./SitePagesView";
@@ -54,7 +57,8 @@ const AUTOPILOT_STEPS = [
   { key: "DISCOVERING_SITEMAP", label: "1. Find Sitemap" },
   { key: "ANALYZING_PAGES", label: "2. Analyze Page Content" },
   { key: "COLLECTING_BACKLINKS", label: "3. Collect Backlinks" },
-  { key: "AUDITING_BACKLINKS", label: "4. Audit & Generate Fixes" },
+  { key: "AUDITING_BACKLINKS", label: "4. Audit Links" },
+  { key: "BUILDING_IMPROVEMENTS", label: "5. Improvement Engine" },
 ];
 
 const ACTIVE_AUTOPILOT_STATUSES = new Set(AUTOPILOT_STEPS.map((s) => s.key));
@@ -65,11 +69,15 @@ export function DashboardClient() {
   const [detail, setDetail] = useState<ProjectDetailResponse | null>(null);
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<"backlinks" | "pages" | "autopilot">(
-    "backlinks"
+  const [activeTab, setActiveTab] = useState<
+    "pipeline" | "backlinks" | "improve" | "pages" | "autopilot"
+  >("pipeline");
+  const [improveInitialUrl, setImproveInitialUrl] = useState<string | undefined>(
+    undefined
   );
   const [auditing, setAuditing] = useState(false);
   const [discovering, setDiscovering] = useState(false);
@@ -117,6 +125,7 @@ export function DashboardClient() {
   const fetchProjectDetail = useCallback(
     async (projectId: string, status: string, q: string) => {
       setLoadingDetail(true);
+      setDetailError(null);
       try {
         const params = new URLSearchParams();
         if (status !== "ALL") params.set("status", status);
@@ -130,7 +139,15 @@ export function DashboardClient() {
               ? data.backlinks.find((b) => b.id === prev.id) ?? prev
               : null
           );
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          setDetailError(
+            errData.error ??
+              `Failed to load project (HTTP ${res.status}). Restart "npm run dev" if schema changed.`
+          );
         }
+      } catch {
+        setDetailError("Network error while loading project dashboard.");
       } finally {
         setLoadingDetail(false);
       }
@@ -436,6 +453,8 @@ export function DashboardClient() {
                   key={p.id}
                   onClick={() => {
                     setSelectedProjectId(p.id);
+                    setDetail(null);
+                    setDetailError(null);
                     setStatusFilter("ALL");
                     setSearchQuery("");
                     setInspectedBacklink(null);
@@ -513,7 +532,7 @@ export function DashboardClient() {
           </div>
         )}
 
-        {!selectedProjectId || !detail ? (
+        {!selectedProjectId ? (
           <div className="flex-1 flex items-center justify-center p-8">
             <div className="max-w-xl w-full rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs space-y-6">
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
@@ -561,6 +580,42 @@ export function DashboardClient() {
                   {seedingDemo ? "Loading..." : "Or Explore Demo Project"}
                 </button>
               </div>
+            </div>
+          </div>
+        ) : !detail ? (
+          <div className="flex-1 flex items-center justify-center p-8">
+            <div className="max-w-md w-full rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs space-y-4">
+              {detailError ? (
+                <>
+                  <AlertTriangle className="h-10 w-10 text-rose-500 mx-auto" />
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Could Not Load Project Dashboard
+                  </h2>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {detailError}
+                  </p>
+                  <button
+                    onClick={() =>
+                      fetchProjectDetail(
+                        selectedProjectId,
+                        statusFilter,
+                        searchQuery
+                      )
+                    }
+                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Retry
+                  </button>
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="h-8 w-8 text-indigo-600 animate-spin mx-auto" />
+                  <p className="text-sm font-medium text-slate-700">
+                    Loading project dashboard...
+                  </p>
+                </>
+              )}
             </div>
           </div>
         ) : (
@@ -703,7 +758,7 @@ export function DashboardClient() {
                     {detail.project.autopilotMessage}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
                   {AUTOPILOT_STEPS.map((step, idx) => {
                     const currentIdx = AUTOPILOT_STEPS.findIndex(
                       (s) => s.key === currentAutopilotStatus
@@ -875,7 +930,22 @@ export function DashboardClient() {
             </section>
 
             {/* Workspace Section Tabs */}
-            <div className="flex items-center gap-2 border-b border-slate-200 pb-0.5">
+            <div className="flex items-center gap-2 border-b border-slate-200 pb-0.5 overflow-x-auto">
+              <button
+                onClick={() => setActiveTab("pipeline")}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px whitespace-nowrap transition-colors ${
+                  activeTab === "pipeline"
+                    ? "border-indigo-600 text-indigo-600"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <Layers className="h-4 w-4" />
+                Improvement Pipeline
+                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs text-indigo-700 font-semibold">
+                  {(detail.improvementTasks ?? []).filter((t) => t.status === "OPEN").length}
+                </span>
+              </button>
+
               <button
                 onClick={() => setActiveTab("backlinks")}
                 className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
@@ -888,6 +958,21 @@ export function DashboardClient() {
                 Backlinks Audit
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
                   {summary?.total ?? 0}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab("improve")}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                  activeTab === "improve"
+                    ? "border-indigo-600 text-indigo-600"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <Sparkles className="h-4 w-4" />
+                Improve a Link
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                  {detail.linkOptimizations?.length ?? 0}
                 </span>
               </button>
 
@@ -922,7 +1007,42 @@ export function DashboardClient() {
               </button>
             </div>
 
-            {activeTab === "autopilot" ? (
+            {activeTab === "pipeline" ? (
+              <ImprovementPipelineView
+                projectId={detail.project.id}
+                projectDomain={detail.project.domain}
+                tasks={detail.improvementTasks ?? []}
+                pipelineSummaryJson={detail.project.pipelineSummaryJson}
+                anchorHealthJson={detail.project.anchorHealthJson}
+                onRefresh={async () => {
+                  await Promise.all([
+                    fetchProjects(detail.project.id),
+                    fetchProjectDetail(
+                      detail.project.id,
+                      statusFilter,
+                      searchQuery
+                    ),
+                  ]);
+                }}
+              />
+            ) : activeTab === "improve" ? (
+              <LinkImproverView
+                key={`${detail.project.id}-${improveInitialUrl ?? "default"}`}
+                projectId={detail.project.id}
+                projectDomain={detail.project.domain}
+                optimizations={detail.linkOptimizations ?? []}
+                sitePageUrls={(detail.sitePages ?? []).map((p) => p.url)}
+                initialUrl={improveInitialUrl}
+                onAnalyzed={async () => {
+                  showToast("Target link analysis complete.");
+                  await fetchProjectDetail(
+                    detail.project.id,
+                    statusFilter,
+                    searchQuery
+                  );
+                }}
+              />
+            ) : activeTab === "autopilot" ? (
               <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-2xs">
                 <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
                   <div>
@@ -983,6 +1103,10 @@ export function DashboardClient() {
                   setSearchQuery(pagePath);
                   setStatusFilter("ALL");
                   setActiveTab("backlinks");
+                }}
+                onImproveUrl={(pageUrl) => {
+                  setImproveInitialUrl(pageUrl);
+                  setActiveTab("improve");
                 }}
               />
             ) : (

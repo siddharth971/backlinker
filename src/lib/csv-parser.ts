@@ -1,5 +1,9 @@
 import Papa from "papaparse";
-import { ensureHttpUrl, extractDomain } from "./url-utils";
+import {
+  ensureHttpUrl,
+  extractDomain,
+  extractExternalUrlsFromText,
+} from "./url-utils";
 
 export interface ParsedBacklinkInput {
   sourceUrl: string;
@@ -113,6 +117,21 @@ export function parseBacklinksInput(
       expectedAnchor: parts[2] || undefined,
       domainRating: Number.isFinite(drParsed) ? Math.min(100, Math.max(0, drParsed)) : undefined,
     });
+  }
+
+  // Fallback for copied web tables or mixed text from free backlink checkers
+  if (items.length === 0) {
+    const extracted = extractExternalUrlsFromText(trimmed, projectDomain);
+    for (const url of extracted) {
+      items.push({
+        sourceUrl: url,
+        targetUrl: defaultTarget,
+        sourceDomain: extractDomain(url),
+      });
+    }
+    if (extracted.length > 0) {
+      return { items, skipped: 0 };
+    }
   }
 
   return { items, skipped };

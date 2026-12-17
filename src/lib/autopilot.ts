@@ -1,6 +1,10 @@
 import { runProjectAudit } from "./audit-runner";
 import { discoverPublicBacklinks, type DiscoveryOptions } from "./backlink-discovery";
 import type { CrawlOptions } from "./crawler";
+import {
+  runBacklinkImprovementEngine,
+  type ImprovementEngineOptions,
+} from "./improvement-engine";
 import { prisma } from "./prisma";
 import {
   discoverSitemapPages,
@@ -14,6 +18,7 @@ export type AutopilotStage =
   | "ANALYZING_PAGES"
   | "COLLECTING_BACKLINKS"
   | "AUDITING_BACKLINKS"
+  | "BUILDING_IMPROVEMENTS"
   | "ERROR";
 
 const globalAutopilot = globalThis as unknown as {
@@ -58,6 +63,7 @@ export interface PipelineOptions {
   sitemapOptions?: SitemapCrawlerOptions;
   discoveryOptions?: DiscoveryOptions;
   crawlOptions?: CrawlOptions;
+  engineOptions?: ImprovementEngineOptions;
 }
 
 export async function runAutonomousPipeline(
@@ -250,6 +256,24 @@ export async function runAutonomousPipeline(
       crawlOptions: options.crawlOptions,
     });
 
+    await logAutopilot(
+      projectId,
+      "AUDITING_BACKLINKS",
+      `Completed live audit: ${auditRun.checkedCount} checked (${auditRun.liveCount} live, ${auditRun.issueCount} issues needing action).`
+    );
+
+    // Stage 5: Run Backlink Improvement Engine (internal links, outbound 404s, anchor health, action tasks)
+    await updateStage(
+      projectId,
+      "BUILDING_IMPROVEMENTS",
+      `Running Improvement Engine (internal links, outbound hygiene, anchors & outreach tasks)...`
+    );
+
+    const engineResult = await runBacklinkImprovementEngine(
+      projectId,
+      options.engineOptions
+    );
+
     const completedAt = new Date();
     const nextRunAt = new Date(
       completedAt.getTime() + project.autopilotIntervalMinutes * 60_000
@@ -259,15 +283,15 @@ export async function runAutonomousPipeline(
       where: { id: projectId },
       data: {
         autopilotStatus: "IDLE",
-        autopilotMessage: `Last autonomous run finished: ${analyzedUrls.length} pages, ${auditRun.checkedCount} links audited (${auditRun.liveCount} live, ${auditRun.issueCount} issues).`,
+        autopilotMessage: `Autopilot finished: ${analyzedUrls.length} pages, ${auditRun.checkedCount} links audited, ${engineResult.tasksCount} improvement tasks generated.`,
         nextRunAt,
       },
     });
 
     await logAutopilot(
       projectId,
-      "AUDITING_BACKLINKS",
-      `Completed live audit: ${auditRun.checkedCount} checked (${auditRun.liveCount} live, ${auditRun.issueCount} issues needing action).`
+      "BUILDING_IMPROVEMENTS",
+      `Generated ${engineResult.tasksCount} prioritized improvement task(s) (Anchor Diversity: ${engineResult.anchorHealth.diversityScore}/100).`
     );
 
     return {
@@ -276,6 +300,7 @@ export async function runAutonomousPipeline(
       backlinksFound: discovery.backlinks.length,
       newBacklinks,
       auditRun,
+      engineResult,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Autopilot pipeline failed";
@@ -341,6 +366,7 @@ export async function ensureAutopilotSchedulerStarted() {
             "ANALYZING_PAGES",
             "COLLECTING_BACKLINKS",
             "AUDITING_BACKLINKS",
+            "BUILDING_IMPROVEMENTS",
           ],
         },
       },
