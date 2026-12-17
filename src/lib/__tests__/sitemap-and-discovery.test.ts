@@ -190,6 +190,16 @@ describe("discoverPublicBacklinks", () => {
               title: "Acme Reviews on Clutch",
               snippet: "Check acme.test/guides/seo-benchmark for details",
             },
+            {
+              link: "https://www.google.com/goto?url=abc",
+              title: "Google redirect",
+              snippet: "acme.test",
+            },
+            {
+              link: "https://unrelated-typo.com/",
+              title: "Unrelated site",
+              snippet: "Nothing matching here",
+            },
           ],
         });
       }

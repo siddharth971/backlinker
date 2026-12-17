@@ -109,11 +109,8 @@ export function SettingsModal({ open, onClose, onSaved }: SettingsModalProps) {
               )}
             </div>
             <p className="text-slate-600 leading-relaxed">
-              Open for new signups—Autopilot runs{" "}
-              <code className="bg-white px-1 py-0.5 rounded border border-slate-200">
-                &quot;yourdomain.com&quot; -site:yourdomain.com
-              </code>{" "}
-              automatically with zero CAPTCHAs.
+              Open for new signups—Autopilot automatically searches Google for your
+              domain and brand references across the web with zero CAPTCHAs.
             </p>
             <input
               type="password"

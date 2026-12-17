@@ -306,46 +306,65 @@ async function discoverFromSerper(
   timeoutMs: number
 ): Promise<{ items: DiscoveredBacklink[]; ok: boolean }> {
   try {
-    const res = await fetchFn("https://google.serper.dev/search", {
-      method: "POST",
-      headers: {
-        "X-API-KEY": apiKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        q: `"${domain}" -site:${domain}`,
-        num: 30,
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return { items: [], ok: false };
-
-    const data = (await res.json()) as {
-      organic?: Array<{
-        link?: string;
-        title?: string;
-        snippet?: string;
-      }>;
-    };
-
+    const brandSlug = domain.split(".")[0]?.toLowerCase() ?? domain.toLowerCase();
     const items: DiscoveredBacklink[] = [];
-    for (const row of data.organic ?? []) {
-      if (!row.link) continue;
-      const sourceUrl = ensureHttpUrl(row.link);
-      if (!sourceUrl || matchesDomain(sourceUrl, domain)) continue;
-      items.push({
-        sourceUrl,
-        targetUrl: matchBestKnownTarget(
-          `${row.snippet ?? ""} ${row.title ?? ""}`,
-          domain,
-          knownPageUrls
-        ),
-        sourceDomain: extractDomain(sourceUrl),
-        expectedAnchor: row.title ?? undefined,
-        discoverySource: "Google Search (Serper)",
+    let anyOk = false;
+
+    for (const page of [1, 2]) {
+      // Serper free tier rejects quotes and -site: operators; use plain domain query
+      const res = await fetchFn("https://google.serper.dev/search", {
+        method: "POST",
+        headers: {
+          "X-API-KEY": apiKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          q: domain,
+          page,
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
+      if (!res.ok) break;
+      anyOk = true;
+
+      const data = (await res.json()) as {
+        organic?: Array<{
+          link?: string;
+          title?: string;
+          snippet?: string;
+        }>;
+      };
+
+      const rows = data.organic ?? [];
+      for (const row of rows) {
+        if (!row.link) continue;
+        const sourceUrl = ensureHttpUrl(row.link);
+        if (!sourceUrl || matchesDomain(sourceUrl, domain)) continue;
+        const sourceDomain = extractDomain(sourceUrl);
+        if (sourceDomain.startsWith("google.")) continue;
+
+        const haystack = `${sourceUrl} ${row.title ?? ""} ${row.snippet ?? ""}`.toLowerCase();
+        if (!haystack.includes(domain.toLowerCase()) && !haystack.includes(brandSlug)) {
+          continue;
+        }
+
+        items.push({
+          sourceUrl,
+          targetUrl: matchBestKnownTarget(
+            `${row.snippet ?? ""} ${row.title ?? ""}`,
+            domain,
+            knownPageUrls
+          ),
+          sourceDomain,
+          expectedAnchor: row.title ?? undefined,
+          discoverySource: "Google Search (Serper)",
+        });
+      }
+
+      if (rows.length < 10) break;
     }
-    return { items, ok: true };
+
+    return { items, ok: anyOk };
   } catch {
     return { items: [], ok: false };
   }
