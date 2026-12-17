@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "linkpilot-backend"
+version = "0.1.0"
+description = "LinkPilot Autonomous Backlink & SEO Intelligence Platform Backend"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30.0",
+    "psycopg[binary]>=3.2.0",
+    "alembic>=1.14.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    "email-validator>=2.2.0",
+    "pyjwt>=2.10.0",
+    "argon2-cffi>=23.1.0",
+    "python-multipart>=0.0.19",
+    "httpx>=0.28.0",
+    "beautifulsoup4>=4.12.3",
+    "lxml>=5.3.0",
+    "dnspython>=2.7.0",
+    "redis>=5.2.0",
+    "celery>=5.4.0",
+    "structlog>=24.4.0",
+    "pandas>=2.2.3",
+    "networkx>=3.4.2",
+    "scikit-learn>=1.6.0",
+    "reportlab>=4.2.5",
+    "scrapy>=2.12.0",
+    "playwright>=1.49.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.4",
+    "pytest-asyncio>=0.25.0",
+    "ruff>=0.9.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "I", "UP", "S", "BLE"]
+ignore = ["B008", "S105", "S106"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
