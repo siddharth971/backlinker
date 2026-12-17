@@ -182,10 +182,18 @@ export async function runAutonomousPipeline(
     await updateStage(
       projectId,
       "COLLECTING_BACKLINKS",
-      `Collecting backlinks from Wikipedia, Hacker News, StackOverflow & Reddit...`
+      `Collecting backlinks from public & configured discovery sources...`
     );
+    const appSettings = await prisma.appSetting.findUnique({
+      where: { id: "default" },
+    });
     const discovery = await discoverPublicBacklinks(project.domain, {
       knownPageUrls: analyzedUrls,
+      credentials: {
+        serperApiKey: appSettings?.serperApiKey,
+        dataforseoLogin: appSettings?.dataforseoLogin,
+        dataforseoPassword: appSettings?.dataforseoPassword,
+      },
       ...options.discoveryOptions,
     });
 
@@ -208,6 +216,7 @@ export async function runAutonomousPipeline(
             targetUrl: item.targetUrl,
             sourceDomain: item.sourceDomain,
             expectedAnchor: item.expectedAnchor,
+            domainRating: item.domainRating,
             notes: `Auto-discovered via ${item.discoverySource}`,
             status: "PENDING",
           },

@@ -39,6 +39,14 @@ model AutopilotLog {
   @@index([projectId, createdAt])
 }
 
+model AppSetting {
+  id                 String   @id @default("default")
+  serperApiKey       String?
+  dataforseoLogin    String?
+  dataforseoPassword String?
+  updatedAt          DateTime @updatedAt
+}
+
 model SitePage {
   id                 String    @id @default(cuid())
   projectId          String

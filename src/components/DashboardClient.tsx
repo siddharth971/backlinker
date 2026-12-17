@@ -14,6 +14,7 @@ import {
   FileCode2,
   FileText,
   Globe,
+  KeyRound,
   Link2,
   Play,
   Plus,
@@ -26,6 +27,7 @@ import {
 import { BacklinkInspector } from "./BacklinkInspector";
 import { ImportModal } from "./ImportModal";
 import { NewProjectModal } from "./NewProjectModal";
+import { SettingsModal } from "./SettingsModal";
 import { SitePagesView } from "./SitePagesView";
 import { RelBadge, StatusBadge } from "./StatusBadge";
 import type {
@@ -79,6 +81,7 @@ export function DashboardClient() {
 
   const [showNewProject, setShowNewProject] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [inspectedBacklink, setInspectedBacklink] = useState<BacklinkItem | null>(
     null
   );
@@ -487,6 +490,16 @@ export function DashboardClient() {
             })
           )}
         </nav>
+
+        <div className="p-3 border-t border-slate-800">
+          <button
+            onClick={() => setShowSettings(true)}
+            className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/60 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-indigo-400" />
+            Discovery API Keys
+          </button>
+        </div>
       </aside>
 
       {/* Main Content */}
@@ -1079,34 +1092,51 @@ export function DashboardClient() {
                   Loading backlinks...
                 </div>
               ) : detail.backlinks.length === 0 ? (
-                <div className="p-12 text-center space-y-3">
-                  <p className="text-sm font-medium text-slate-800">
-                    {summary?.total === 0
-                      ? "No backlinks imported for this site yet."
-                      : "No backlinks match the current filter."}
-                  </p>
-                  {summary?.total === 0 && (
-                    <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-                      <button
-                        onClick={handleRunDiscover}
-                        disabled={discovering}
-                        className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-                      >
-                        <Compass
-                          className={`h-4 w-4 ${discovering ? "animate-spin" : ""}`}
-                        />
-                        {discovering
-                          ? "Exploring Sitemap & Collecting..."
-                          : "Auto-Discover Sitemap & Backlinks"}
-                      </button>
-                      <button
-                        onClick={() => setShowImport(true)}
-                        className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        <Upload className="h-4 w-4" />
-                        Import CSV or URLs
-                      </button>
-                    </div>
+                <div className="p-10 text-center space-y-4 max-w-xl mx-auto">
+                  {summary?.total === 0 ? (
+                    <>
+                      <div className="space-y-1.5">
+                        <p className="text-sm font-semibold text-slate-900">
+                          {detail.sitePages.length > 0
+                            ? `Analyzed ${detail.sitePages.length} pages on ${detail.project.domain} — 0 public links found on free indexes`
+                            : "No backlinks discovered yet."}
+                        </p>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          {detail.sitePages.length > 0
+                            ? "Free public APIs (Wikipedia, Hacker News, StackOverflow, Reddit, GitHub) only index domains cited on those platforms. To auto-discover Google & web-wide backlinks for business domains, connect a free Serper.dev key (or DataForSEO), or upload a GSC/Ahrefs CSV."
+                            : "Run Autopilot or import backlinks to begin auditing."}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                        {detail.sitePages.length > 0 && (
+                          <button
+                            onClick={() => setActiveTab("pages")}
+                            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                            View {detail.sitePages.length} Analyzed Pages
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setShowSettings(true)}
+                          className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          Connect Google / DataForSEO Key
+                        </button>
+                        <button
+                          onClick={() => setShowImport(true)}
+                          className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          Import GSC / CSV
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-sm font-medium text-slate-800">
+                      No backlinks match the current filter.
+                    </p>
                   )}
                 </div>
               ) : (
@@ -1260,6 +1290,17 @@ export function DashboardClient() {
         }}
       />
 
+      <SettingsModal
+        open={showSettings}
+        onClose={() => setShowSettings(false)}
+        onSaved={async () => {
+          showToast("API keys saved! Re-running Autopilot...");
+          if (selectedProjectId) {
+            await handleStartAutopilotNow();
+          }
+        }}
+      />
+
       {detail && (
         <ImportModal
           open={showImport}
@@ -1275,6 +1316,17 @@ export function DashboardClient() {
           }}
         />
       )}
+
+      <SettingsModal
+        open={showSettings}
+        onClose={() => setShowSettings(false)}
+        onSaved={async () => {
+          showToast("API keys saved! Re-running Autopilot...");
+          if (selectedProjectId) {
+            await handleStartAutopilotNow();
+          }
+        }}
+      />
 
       {detail && (
         <BacklinkInspector

@@ -170,17 +170,66 @@ describe("discoverPublicBacklinks", () => {
           },
         });
       }
+      if (url.includes("api.github.com")) {
+        return Response.json({
+          items: [
+            {
+              html_url: "https://github.com/org/awesome-seo",
+              full_name: "org/awesome-seo",
+              homepage: "https://acme.test/",
+            },
+          ],
+        });
+      }
+      if (url.includes("google.serper.dev")) {
+        return Response.json({
+          organic: [
+            {
+              link: "https://clutch.co/profile/acme",
+              title: "Acme Reviews on Clutch",
+              snippet: "Check acme.test/guides/seo-benchmark for details",
+            },
+          ],
+        });
+      }
+      if (url.includes("api.dataforseo.com")) {
+        return Response.json({
+          tasks: [
+            {
+              result: [
+                {
+                  items: [
+                    {
+                      url_from: "https://goodfirms.co/company/acme",
+                      url_to: "https://acme.test/",
+                      anchor: "Acme",
+                      domain_from_rank: 750,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+      }
       return new Response("Not found", { status: 404 });
     };
 
     const report = await discoverPublicBacklinks("acme.test", {
       fetchFn: fakeFetch,
       knownPageUrls: ["https://acme.test/", "https://acme.test/guides/seo-benchmark"],
+      credentials: {
+        serperApiKey: "test-serper",
+        dataforseoLogin: "u",
+        dataforseoPassword: "p",
+      },
     });
 
-    assert.equal(report.backlinks.length, 4);
+    assert.equal(report.backlinks.length, 7);
     assert.equal(report.sourceStats.every((s) => s.ok && s.count === 1), true);
     const soLink = report.backlinks.find((b) => b.sourceDomain === "stackoverflow.com");
     assert.equal(soLink?.targetUrl, "https://acme.test/guides/seo-benchmark");
+    const dfsLink = report.backlinks.find((b) => b.sourceDomain === "goodfirms.co");
+    assert.equal(dfsLink?.domainRating, 75);
   });
 });

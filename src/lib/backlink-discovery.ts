@@ -5,13 +5,21 @@ export interface DiscoveredBacklink {
   targetUrl: string;
   sourceDomain: string;
   expectedAnchor?: string;
+  domainRating?: number;
   discoverySource: string;
+}
+
+export interface DiscoveryCredentials {
+  serperApiKey?: string | null;
+  dataforseoLogin?: string | null;
+  dataforseoPassword?: string | null;
 }
 
 export interface DiscoveryOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
   knownPageUrls?: string[];
+  credentials?: DiscoveryCredentials;
 }
 
 export interface DiscoveryReport {
@@ -238,6 +246,176 @@ async function discoverFromReddit(
   }
 }
 
+async function discoverFromGitHub(
+  domain: string,
+  knownPageUrls: string[],
+  fetchFn: typeof fetch,
+  timeoutMs: number
+): Promise<{ items: DiscoveredBacklink[]; ok: boolean }> {
+  try {
+    const endpoint = `https://api.github.com/search/repositories?q=${encodeURIComponent(
+      domain
+    )}&per_page=15`;
+    const res = await fetchFn(endpoint, {
+      headers: { "User-Agent": BOT_UA, Accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return { items: [], ok: false };
+
+    const data = (await res.json()) as {
+      items?: Array<{
+        html_url?: string;
+        full_name?: string;
+        homepage?: string;
+        description?: string;
+      }>;
+    };
+
+    const items: DiscoveredBacklink[] = [];
+    for (const repo of data.items ?? []) {
+      if (!repo.html_url) continue;
+      const candidate =
+        repo.homepage && matchesDomain(repo.homepage, domain)
+          ? repo.homepage
+          : matchBestKnownTarget(
+              `${repo.description ?? ""} ${repo.homepage ?? ""}`,
+              domain,
+              knownPageUrls
+            );
+      items.push({
+        sourceUrl: repo.html_url,
+        targetUrl: candidate,
+        sourceDomain: "github.com",
+        expectedAnchor: repo.full_name ?? domain,
+        discoverySource: "GitHub",
+      });
+    }
+    return { items, ok: true };
+  } catch {
+    return { items: [], ok: false };
+  }
+}
+
+async function discoverFromSerper(
+  domain: string,
+  knownPageUrls: string[],
+  apiKey: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number
+): Promise<{ items: DiscoveredBacklink[]; ok: boolean }> {
+  try {
+    const res = await fetchFn("https://google.serper.dev/search", {
+      method: "POST",
+      headers: {
+        "X-API-KEY": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        q: `"${domain}" -site:${domain}`,
+        num: 30,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return { items: [], ok: false };
+
+    const data = (await res.json()) as {
+      organic?: Array<{
+        link?: string;
+        title?: string;
+        snippet?: string;
+      }>;
+    };
+
+    const items: DiscoveredBacklink[] = [];
+    for (const row of data.organic ?? []) {
+      if (!row.link) continue;
+      const sourceUrl = ensureHttpUrl(row.link);
+      if (!sourceUrl || matchesDomain(sourceUrl, domain)) continue;
+      items.push({
+        sourceUrl,
+        targetUrl: matchBestKnownTarget(
+          `${row.snippet ?? ""} ${row.title ?? ""}`,
+          domain,
+          knownPageUrls
+        ),
+        sourceDomain: extractDomain(sourceUrl),
+        expectedAnchor: row.title ?? undefined,
+        discoverySource: "Google Search (Serper)",
+      });
+    }
+    return { items, ok: true };
+  } catch {
+    return { items: [], ok: false };
+  }
+}
+
+async function discoverFromDataForSeo(
+  domain: string,
+  login: string,
+  password: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number
+): Promise<{ items: DiscoveredBacklink[]; ok: boolean }> {
+  try {
+    const auth = Buffer.from(`${login}:${password}`).toString("base64");
+    const res = await fetchFn(
+      "https://api.dataforseo.com/v3/backlinks/backlinks/live",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${auth}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify([
+          {
+            target: domain,
+            limit: 50,
+            mode: "as_is",
+            order_by: ["rank,desc"],
+          },
+        ]),
+        signal: AbortSignal.timeout(timeoutMs),
+      }
+    );
+    if (!res.ok) return { items: [], ok: false };
+
+    const data = (await res.json()) as {
+      tasks?: Array<{
+        result?: Array<{
+          items?: Array<{
+            url_from?: string;
+            url_to?: string;
+            anchor?: string;
+            domain_from_rank?: number;
+          }>;
+        }>;
+      }>;
+    };
+
+    const rows = data.tasks?.[0]?.result?.[0]?.items ?? [];
+    const items: DiscoveredBacklink[] = [];
+    for (const row of rows) {
+      const sourceUrl = row.url_from ? ensureHttpUrl(row.url_from) : null;
+      const targetUrl = row.url_to ? ensureHttpUrl(row.url_to) : null;
+      if (!sourceUrl || !targetUrl) continue;
+      items.push({
+        sourceUrl,
+        targetUrl,
+        sourceDomain: extractDomain(sourceUrl),
+        expectedAnchor: row.anchor || undefined,
+        domainRating:
+          typeof row.domain_from_rank === "number"
+            ? Math.min(100, Math.max(0, Math.round(row.domain_from_rank / 10)))
+            : undefined,
+        discoverySource: "DataForSEO",
+      });
+    }
+    return { items, ok: true };
+  } catch {
+    return { items: [], ok: false };
+  }
+}
+
 export async function discoverPublicBacklinks(
   domain: string,
   options: DiscoveryOptions = {}
@@ -245,29 +423,75 @@ export async function discoverPublicBacklinks(
   const fetchFn = options.fetchFn ?? fetch;
   const timeoutMs = options.timeoutMs ?? 8000;
   const knownPageUrls = options.knownPageUrls ?? [];
+  const serperKey =
+    options.credentials?.serperApiKey?.trim() || process.env.SERPER_API_KEY?.trim();
+  const dfsLogin =
+    options.credentials?.dataforseoLogin?.trim() ||
+    process.env.DATAFORSEO_LOGIN?.trim();
+  const dfsPassword =
+    options.credentials?.dataforseoPassword?.trim() ||
+    process.env.DATAFORSEO_PASSWORD?.trim();
 
-  const [wiki, hn, so, reddit] = await Promise.all([
-    discoverFromWikipedia(domain, fetchFn, timeoutMs),
-    discoverFromHackerNews(domain, knownPageUrls, fetchFn, timeoutMs),
-    discoverFromStackOverflow(domain, knownPageUrls, fetchFn, timeoutMs),
-    discoverFromReddit(domain, fetchFn, timeoutMs),
-  ]);
+  const tasks: Array<
+    Promise<{ name: string; result: { items: DiscoveredBacklink[]; ok: boolean } }>
+  > = [
+    discoverFromWikipedia(domain, fetchFn, timeoutMs).then((result) => ({
+      name: "Wikipedia",
+      result,
+    })),
+    discoverFromHackerNews(domain, knownPageUrls, fetchFn, timeoutMs).then(
+      (result) => ({ name: "Hacker News", result })
+    ),
+    discoverFromStackOverflow(domain, knownPageUrls, fetchFn, timeoutMs).then(
+      (result) => ({ name: "StackOverflow", result })
+    ),
+    discoverFromReddit(domain, fetchFn, timeoutMs).then((result) => ({
+      name: "Reddit",
+      result,
+    })),
+    discoverFromGitHub(domain, knownPageUrls, fetchFn, timeoutMs).then((result) => ({
+      name: "GitHub",
+      result,
+    })),
+  ];
+
+  if (serperKey) {
+    tasks.push(
+      discoverFromSerper(domain, knownPageUrls, serperKey, fetchFn, timeoutMs).then(
+        (result) => ({ name: "Serper (Google)", result })
+      )
+    );
+  }
+
+  if (dfsLogin && dfsPassword) {
+    tasks.push(
+      discoverFromDataForSeo(
+        domain,
+        dfsLogin,
+        dfsPassword,
+        fetchFn,
+        timeoutMs
+      ).then((result) => ({ name: "DataForSEO", result }))
+    );
+  }
+
+  const settled = await Promise.all(tasks);
 
   const dedup = new Map<string, DiscoveredBacklink>();
-  for (const item of [...wiki.items, ...hn.items, ...so.items, ...reddit.items]) {
-    const key = `${item.sourceUrl}::${item.targetUrl}`;
-    if (!dedup.has(key)) {
-      dedup.set(key, item);
+  const sourceStats: Array<{ source: string; count: number; ok: boolean }> = [];
+
+  for (const { name, result } of settled) {
+    sourceStats.push({ source: name, count: result.items.length, ok: result.ok });
+    for (const item of result.items) {
+      const key = `${item.sourceUrl}::${item.targetUrl}`;
+      if (!dedup.has(key)) {
+        dedup.set(key, item);
+      }
     }
   }
 
   return {
     backlinks: Array.from(dedup.values()),
-    sourceStats: [
-      { source: "Wikipedia", count: wiki.items.length, ok: wiki.ok },
-      { source: "Hacker News", count: hn.items.length, ok: hn.ok },
-      { source: "StackOverflow", count: so.items.length, ok: so.ok },
-      { source: "Reddit", count: reddit.items.length, ok: reddit.ok },
-    ],
+    sourceStats,
   };
 }

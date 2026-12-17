@@ -92,8 +92,16 @@ export async function POST(
 
   // Step 3: Collect backlinks from public discovery sources using discovered page URLs
   const knownPageUrls = siteExploration.pages.map((p) => p.url);
+  const appSettings = await prisma.appSetting.findUnique({
+    where: { id: "default" },
+  });
   const discovery = await discoverPublicBacklinks(project.domain, {
     knownPageUrls,
+    credentials: {
+      serperApiKey: appSettings?.serperApiKey,
+      dataforseoLogin: appSettings?.dataforseoLogin,
+      dataforseoPassword: appSettings?.dataforseoPassword,
+    },
   });
 
   let newBacklinksImported = 0;
