@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import urlparse
@@ -57,6 +57,8 @@ async def execute_crawl_in_memory(
     max_response_bytes: int | None = None,
     respect_robots_txt: bool = True,
     max_external_checks: int = 50,
+    should_cancel: Callable[[], Awaitable[bool]] | None = None,
+    on_progress: Callable[[int, int, int], Awaitable[None]] | None = None,
     resolver: Callable[[str, int], list[str]] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     allow_private_override: bool = False,
@@ -115,8 +117,6 @@ async def execute_crawl_in_memory(
 
     async def fetch_single(target_url: str, depth: int) -> CrawledPageOutcome:
         async with semaphore:
-            if effective_delay > 0 and len(outcomes) > 0:
-                await asyncio.sleep(min(effective_delay, 2.0))
             now = datetime.now(UTC)
             try:
                 res = await safe_http_get(
@@ -186,7 +186,14 @@ async def execute_crawl_in_memory(
                 crawled_at=now,
             )
 
+    running_issues_count = len(site_issues)
     while queue and len(outcomes) < max_pages:
+        if should_cancel is not None and await should_cancel():
+            break
+
+        if effective_delay > 0 and outcomes:
+            await asyncio.sleep(min(effective_delay, 2.0))
+
         batch_size = min(max(1, concurrency), max_pages - len(outcomes), len(queue))
         batch = [queue.popleft() for _ in range(batch_size)]
         results = await asyncio.gather(
@@ -195,6 +202,7 @@ async def execute_crawl_in_memory(
 
         for outcome in results:
             outcomes.append(outcome)
+            running_issues_count += len(outcome.issues)
             status_by_norm_url[normalize_url(outcome.url)] = outcome.http_status
             if outcome.parsed is None:
                 continue
@@ -208,6 +216,13 @@ async def execute_crawl_in_memory(
                 else:
                     if len(external_urls_to_check) < max_external_checks:
                         external_urls_to_check.add(link.canonical_target_url)
+
+        if on_progress is not None:
+            await on_progress(
+                len(outcomes),
+                min(max_pages, len(outcomes) + len(queue)),
+                running_issues_count,
+            )
 
     # Detect duplicate titles & descriptions across crawled pages
     dup_map = detect_cross_page_duplicates(
@@ -332,6 +347,17 @@ async def run_crawl_job_in_db(
     await db.commit()
 
     cfg = {**project.crawl_config_json, **job.config_json}
+
+    async def _should_cancel() -> bool:
+        await db.refresh(job)
+        return job.status == "cancelled"
+
+    async def _on_progress(pages_crawled: int, pages_queued: int, issues_found: int) -> None:
+        job.pages_crawled = pages_crawled
+        job.pages_queued = pages_queued
+        job.issues_found = issues_found
+        await db.commit()
+
     try:
         result = await execute_crawl_in_memory(
             root_url=project.normalized_root_url,
@@ -341,6 +367,8 @@ async def run_crawl_job_in_db(
             delay_seconds=float(cfg.get("delay_seconds", 0.5)),
             max_response_bytes=int(cfg.get("max_response_bytes", 5 * 1024 * 1024)),
             respect_robots_txt=bool(cfg.get("respect_robots_txt", True)),
+            should_cancel=_should_cancel,
+            on_progress=_on_progress,
             resolver=resolver,
             transport=transport,
             allow_private_override=allow_private_override,
@@ -355,6 +383,8 @@ async def run_crawl_job_in_db(
     # Check if cancelled mid-run
     await db.refresh(job)
     if job.status == "cancelled":
+        job.completed_at = job.completed_at or datetime.now(UTC)
+        await db.commit()
         return job
 
     issue_counts_by_type: dict[str, int] = {}

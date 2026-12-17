@@ -11,6 +11,7 @@ from app.api.v1 import (
     crawl,
     discovery,
     monitoring,
+    opportunities,
     organizations,
     projects,
     scoring,
@@ -24,6 +25,7 @@ api_router.include_router(crawl.router)
 api_router.include_router(audit.router)
 api_router.include_router(backlinks.router)
 api_router.include_router(discovery.router)
+api_router.include_router(opportunities.router)
 api_router.include_router(monitoring.router)
 api_router.include_router(scoring.router)
 api_router.include_router(competitors.router)

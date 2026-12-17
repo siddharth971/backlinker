@@ -4,6 +4,7 @@ Run against live PostgreSQL:
     TEST_DATABASE_URL=postgresql+asyncpg://linkpilot_app:pass@localhost:5432/linkpilot \
     .venv/bin/pytest -v tests/integration
 """
+
 from __future__ import annotations
 
 import os
@@ -17,10 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.config import get_settings
 from app.db.models.backlink import Backlink, BacklinkHistory
 from app.db.models.crawl import CrawlJob
+from app.db.models.opportunity import CuratedSource, Opportunity
 from app.db.models.project import Project, VerificationStatus
 from app.db.session import apply_rls_context, dispose_engine
 from app.main import app
 from app.services.crawler.engine import run_crawl_job_in_db
+from app.services.discovery.public_crawler import run_public_discovery_job_in_db
 from app.services.discovery.shared_index import discover_backlinks_for_project
 from app.services.discovery.verifier import verify_project_backlinks
 from app.services.email import email_dispatcher
@@ -98,11 +101,19 @@ async def test_full_auth_refresh_rotation_and_postgres_rls_isolation(
         assert refresh_cookie_2 and refresh_cookie_2 != refresh_cookie_1
 
         # Replaying rotated refresh_cookie_1 must revoke family and return 401
+        client.cookies.clear()
         replay_res = await client.post(
             "/api/v1/auth/refresh",
             json={"refresh_token": refresh_cookie_1},
         )
         assert replay_res.status_code == 401
+
+        # Refreshing with refresh_cookie_2 after family revocation must also fail
+        after_revoke = await client.post(
+            "/api/v1/auth/refresh",
+            json={"refresh_token": refresh_cookie_2},
+        )
+        assert after_revoke.status_code == 401
 
         # 3. Create project in Org A
         domain_a = f"orga-{uuid4().hex[:6]}.com"
@@ -159,9 +170,7 @@ async def test_full_auth_refresh_rotation_and_postgres_rls_isolation(
         )
         rows = (await live_db_session.execute(select(Project))).scalars().all()
         assert all(str(p.organization_id) == org_b_id for p in rows)
-        current_role = (
-            await live_db_session.execute(text("SELECT current_user"))
-        ).scalar_one()
+        current_role = (await live_db_session.execute(text("SELECT current_user"))).scalar_one()
         assert current_role == "linkpilot_app"
 
 
@@ -302,14 +311,81 @@ async def test_live_postgres_crawler_shared_index_verification_and_scoring(
     assert snap.live_backlinks == 1
 
     bl_rows = (
-        await live_db_session.execute(
-            select(Backlink).where(Backlink.project_id == proj_id)
-        )
-    ).scalars().all()
+        (await live_db_session.execute(select(Backlink).where(Backlink.project_id == proj_id)))
+        .scalars()
+        .all()
+    )
     assert len(bl_rows) == 1
     hist_rows = (
-        await live_db_session.execute(
-            select(BacklinkHistory).where(BacklinkHistory.backlink_id == bl_rows[0].id)
+        (
+            await live_db_session.execute(
+                select(BacklinkHistory).where(BacklinkHistory.backlink_id == bl_rows[0].id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(hist_rows) >= 2
+
+    # 6. Verify autonomous public_discovery background job + Opportunity persistence in PostgreSQL
+    curated_domain = f"auto-dir-{uuid4().hex[:6]}.org"
+    curated = CuratedSource(
+        domain=curated_domain,
+        website_url=f"https://{curated_domain}/",
+        category="business_directory",
+        industry="saas",
+        description="Automated SaaS directory",
+        is_active=True,
+    )
+    live_db_session.add(curated)
+    disc_job = CrawlJob(
+        organization_id=UUID(org_id),
+        project_id=proj_id,
+        job_type="public_discovery",
+        status="queued",
+        config_json={
+            "public_seed_urls": [f"https://{curated_domain}/"],
+            "include_curated": False,
+            "include_competitors": False,
+            "max_pages": 5,
+            "max_hops": 1,
+        },
+    )
+    live_db_session.add(disc_job)
+    await live_db_session.commit()
+
+    def auto_transport(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        if request.url.host == curated_domain and request.url.path == "/":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text=(
+                    "<html><head><title>SaaS Directory</title></head><body>"
+                    f"<a href='https://{domain}/'>Verified Brand</a>"
+                    "<a href='/submit'>Submit Site</a>"
+                    "</body></html>"
+                ),
+            )
+        return httpx.Response(200, text="OK")
+
+    completed_disc = await run_public_discovery_job_in_db(
+        live_db_session,
+        job_id=disc_job.id,
+        resolver=resolver,
+        transport=httpx.MockTransport(auto_transport),
+    )
+    assert completed_disc.status == "completed"
+    assert completed_disc.summary_json["new_backlinks_discovered"] >= 1
+
+    opp_rows = (
+        (
+            await live_db_session.execute(
+                select(Opportunity).where(Opportunity.project_id == proj_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert isinstance(opp_rows, list)

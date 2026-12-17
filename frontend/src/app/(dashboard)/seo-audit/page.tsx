@@ -48,10 +48,12 @@ export default function SeoAuditPage() {
   const { activeOrganizationId, activeMembership } = useAuth();
   const queryClient = useQueryClient();
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [maxPagesOverride, setMaxPagesOverride] = useState<string>("50");
   const [issueSeverity, setIssueSeverity] = useState<string>("");
   const [pageSearch, setPageSearch] = useState<string>("");
   const [inspectedPageId, setInspectedPageId] = useState<string | null>(null);
   const [crawlError, setCrawlError] = useState<string | null>(null);
+  const hadActiveJobRef = React.useRef<boolean>(false);
 
   const canCrawl =
     activeMembership?.role === "organization_owner" ||
@@ -78,6 +80,21 @@ export default function SeoAuditPage() {
       const hasActive = items.some(
         (j) => j.status === "queued" || j.status === "running"
       );
+      if (hadActiveJobRef.current && !hasActive) {
+        void queryClient.invalidateQueries({
+          queryKey: ["audit-summary", activeOrganizationId, effectiveProjectId],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["audit-issues", activeOrganizationId, effectiveProjectId],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["crawled-pages", activeOrganizationId, effectiveProjectId],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["internal-graph", activeOrganizationId, effectiveProjectId],
+        });
+      }
+      hadActiveJobRef.current = hasActive;
       return hasActive ? 3000 : false;
     },
     queryFn: () =>
@@ -153,13 +170,19 @@ export default function SeoAuditPage() {
   });
 
   const startCrawlMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<CrawlJob>(`/crawl/projects/${effectiveProjectId}/jobs`, {
+    mutationFn: () => {
+      const payload =
+        maxPagesOverride === "default"
+          ? {}
+          : { max_pages: Number(maxPagesOverride), delay_seconds: 0.5 };
+      return apiFetch<CrawlJob>(`/crawl/projects/${effectiveProjectId}/jobs`, {
         method: "POST",
-        body: JSON.stringify({}),
-      }),
+        body: JSON.stringify(payload),
+      });
+    },
     onSuccess: () => {
       setCrawlError(null);
+      hadActiveJobRef.current = true;
       queryClient.invalidateQueries({
         queryKey: ["crawl-jobs", activeOrganizationId, effectiveProjectId],
       });
@@ -212,18 +235,32 @@ export default function SeoAuditPage() {
           </select>
 
           {canCrawl && activeProject && (
-            <Button
-              onClick={() => startCrawlMutation.mutate()}
-              disabled={
-                startCrawlMutation.isPending ||
-                activeProject.verification_status !== "verified"
-              }
-            >
-              <Play className="h-4 w-4" />
-              {startCrawlMutation.isPending
-                ? "Queuing..."
-                : "Start SEO Crawl"}
-            </Button>
+            <>
+              <select
+                aria-label="Crawl page limit"
+                value={maxPagesOverride}
+                onChange={(e) => setMaxPagesOverride(e.target.value)}
+                className="h-9 rounded-lg border border-input bg-card px-3 text-sm"
+              >
+                <option value="25">Up to 25 pages</option>
+                <option value="50">Up to 50 pages</option>
+                <option value="100">Up to 100 pages</option>
+                <option value="250">Up to 250 pages</option>
+                <option value="default">Project Default</option>
+              </select>
+              <Button
+                onClick={() => startCrawlMutation.mutate()}
+                disabled={
+                  startCrawlMutation.isPending ||
+                  activeProject.verification_status !== "verified"
+                }
+              >
+                <Play className="h-4 w-4" />
+                {startCrawlMutation.isPending
+                  ? "Queuing..."
+                  : "Start SEO Crawl"}
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -399,7 +436,19 @@ export default function SeoAuditPage() {
                               {job.status}
                             </Badge>
                           </td>
-                          <td className="py-2.5 pr-4">{job.pages_crawled}</td>
+                          <td className="py-2.5 pr-4">
+                            <div>
+                              {job.pages_crawled}
+                              {job.pages_queued > 0
+                                ? ` / ${job.pages_queued}`
+                                : ""}
+                            </div>
+                            {job.error_message && (
+                              <div className="max-w-xs truncate text-[11px] text-destructive">
+                                {job.error_message}
+                              </div>
+                            )}
+                          </td>
                           <td className="py-2.5 pr-4">{job.issues_found}</td>
                           <td className="py-2.5 pr-4 text-muted-foreground">
                             {job.started_at

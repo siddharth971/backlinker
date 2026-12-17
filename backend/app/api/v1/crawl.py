@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC, datetime
 from uuid import UUID
 
+import redis.asyncio as aioredis
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +25,7 @@ from app.schemas.crawl import (
     PageLinkResponse,
 )
 from app.services.audit import record_audit_log
+from app.workers.celery_app import celery_app
 from app.workers.tasks.crawl_tasks import run_site_crawl_task
 
 router = APIRouter(prefix="/crawl", tags=["SEO Crawler"])
@@ -131,14 +135,6 @@ async def trigger_site_crawl(
     await db.flush()
 
     settings = get_settings()
-    if settings.task_execution_mode == "celery":
-        async_result = run_site_crawl_task.delay(
-            str(job.id), str(project.id), str(ctx.organization.id)
-        )
-        job.celery_task_id = async_result.id
-    else:
-        background_tasks.add_task(_run_inline_crawl, job.id, ctx.organization.id)
-
     await record_audit_log(
         db,
         action="crawl.trigger",
@@ -150,7 +146,18 @@ async def trigger_site_crawl(
         request=request,
         details={"mode": settings.task_execution_mode, "config": overrides},
     )
+    # Commit CrawlJob BEFORE enqueueing Celery so workers never read an uncommitted job ID
     await db.commit()
+
+    if settings.task_execution_mode == "celery":
+        async_result = run_site_crawl_task.delay(
+            str(job.id), str(project.id), str(ctx.organization.id)
+        )
+        job.celery_task_id = async_result.id
+        await db.commit()
+    else:
+        background_tasks.add_task(_run_inline_crawl, job.id, ctx.organization.id)
+
     await db.refresh(job)
     return _serialize_job(job)
 
@@ -244,6 +251,7 @@ async def cancel_crawl_job(
         return _serialize_job(job)
 
     job.status = "cancelled"
+    job.completed_at = datetime.now(UTC)
     await record_audit_log(
         db,
         action="crawl.cancel",
@@ -255,6 +263,26 @@ async def cancel_crawl_job(
         request=request,
     )
     await db.commit()
+
+    if job.celery_task_id:
+        try:
+            await asyncio.to_thread(
+                celery_app.control.revoke,
+                job.celery_task_id,
+                terminate=True,
+                signal="SIGTERM",
+            )
+        except OSError:
+            pass
+
+    try:
+        settings = get_settings()
+        r_client = aioredis.from_url(settings.redis_url, decode_responses=True)
+        await r_client.delete(f"lock:crawl:{job.project_id}")
+        await r_client.aclose()
+    except (aioredis.RedisError, OSError):
+        pass
+
     await db.refresh(job)
     return _serialize_job(job)
 

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -10,13 +11,14 @@ import {
   Plus,
   RefreshCw,
   Search,
+  XCircle,
 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api-client";
 import type {
   BacklinkHistoryItem,
   BacklinkItem,
+  CrawlJob,
   DiscoveryCoverage,
-  DiscoveryRunResponse,
   PaginatedResponse,
   Project,
   ScoreBreakdown,
@@ -58,8 +60,12 @@ export default function BacklinksPage() {
 
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [seedUrlsText, setSeedUrlsText] = useState("");
-  const [discoverySummary, setDiscoverySummary] =
-    useState<DiscoveryRunResponse | null>(null);
+  const [includeCurated, setIncludeCurated] = useState(true);
+  const [includeCompetitors, setIncludeCompetitors] = useState(true);
+  const [maxPages, setMaxPages] = useState<number>(25);
+  const [maxHops, setMaxHops] = useState<number>(2);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const hadActiveJobRef = useRef(false);
 
   const [inspectedBacklink, setInspectedBacklink] =
     useState<BacklinkItem | null>(null);
@@ -93,6 +99,28 @@ export default function BacklinksPage() {
     queryFn: () =>
       apiFetch<DiscoveryCoverage>(
         `/discovery/projects/${effectiveProjectId}/coverage`
+      ),
+  });
+
+  const discoveryJobsQuery = useQuery({
+    queryKey: ["discovery-jobs", activeOrganizationId, effectiveProjectId],
+    enabled: Boolean(activeOrganizationId && effectiveProjectId),
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      const hasActive = items.some(
+        (j) => j.status === "queued" || j.status === "running"
+      );
+      if (hadActiveJobRef.current && !hasActive) {
+        void queryClient.invalidateQueries({ queryKey: ["backlinks"] });
+        void queryClient.invalidateQueries({ queryKey: ["discovery-coverage"] });
+        void queryClient.invalidateQueries({ queryKey: ["opportunities"] });
+      }
+      hadActiveJobRef.current = hasActive;
+      return hasActive ? 2500 : false;
+    },
+    queryFn: () =>
+      apiFetch<PaginatedResponse<CrawlJob>>(
+        `/discovery/projects/${effectiveProjectId}/jobs?page=1&page_size=5`
       ),
   });
 
@@ -170,23 +198,42 @@ export default function BacklinksPage() {
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean);
-      return apiFetch<DiscoveryRunResponse>(
-        `/discovery/projects/${effectiveProjectId}/run`,
+      return apiFetch<CrawlJob>(
+        `/discovery/projects/${effectiveProjectId}/jobs`,
         {
           method: "POST",
           body: JSON.stringify({
             public_seed_urls: seedUrls,
-            include_curated: true,
-            include_competitors: true,
+            include_curated: includeCurated,
+            include_competitors: includeCompetitors,
+            max_pages: maxPages,
+            max_hops: maxHops,
           }),
         }
       );
     },
-    onSuccess: (res) => {
-      setDiscoverySummary(res);
+    onSuccess: () => {
+      setDiscoveryError(null);
+      hadActiveJobRef.current = true;
       setDiscoveryOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["backlinks"] });
-      queryClient.invalidateQueries({ queryKey: ["discovery-coverage"] });
+      queryClient.invalidateQueries({
+        queryKey: ["discovery-jobs", activeOrganizationId, effectiveProjectId],
+      });
+    },
+    onError: (err) => {
+      setDiscoveryError(
+        err instanceof ApiError ? err.message : "Unable to start public discovery."
+      );
+    },
+  });
+
+  const cancelDiscoveryMutation = useMutation({
+    mutationFn: (jobId: string) =>
+      apiFetch<CrawlJob>(`/discovery/jobs/${jobId}/cancel`, { method: "POST" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["discovery-jobs", activeOrganizationId, effectiveProjectId],
+      });
     },
   });
 
@@ -205,6 +252,7 @@ export default function BacklinksPage() {
   const breakdown = inspectedBacklink?.score_breakdown_json as
     | ScoreBreakdown
     | undefined;
+  const latestDiscoveryJob = discoveryJobsQuery.data?.items[0] ?? null;
 
   return (
     <div className="space-y-6">
@@ -212,7 +260,7 @@ export default function BacklinksPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Backlinks</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Observed backlinks from LinkPilot&apos;s shared discovery index, permitted public crawls, and manual submissions.
+            Observed backlinks from LinkPilot&apos;s autonomous public web crawler, shared discovery index, and manual submissions.
           </p>
         </div>
 
@@ -242,28 +290,88 @@ export default function BacklinksPage() {
               <DialogTrigger asChild>
                 <Button variant="outline">
                   <Compass className="h-4 w-4" />
-                  Run Discovery
+                  Auto-Discover Public Web
                 </Button>
               </DialogTrigger>
               <DialogContent>
                 <DialogHeader>
-                  <DialogTitle>Discover Backlinks from Public Sources</DialogTitle>
+                  <DialogTitle>Autonomous Public Web Discovery</DialogTitle>
                   <DialogDescription>
-                    Queries LinkPilot&apos;s independent shared public-source index and optionally indexes new permitted public seed URLs once across projects.
+                    Leave the seed box blank and LinkPilot automatically crawls curated industry directories, competitor pages, and multi-hop public resource pages—caching results in the shared index.
                   </DialogDescription>
                 </DialogHeader>
                 <div className="mt-4 space-y-4">
+                  <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={includeCurated}
+                        onChange={(e) => setIncludeCurated(e.target.checked)}
+                      />
+                      <span>
+                        Crawl curated industry directories &amp; publications automatically
+                      </span>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={includeCompetitors}
+                        onChange={(e) => setIncludeCompetitors(e.target.checked)}
+                      />
+                      <span>
+                        Crawl configured competitor domains &amp; resource links
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="disc-max-pages" className="text-xs">
+                        Max Public Pages
+                      </Label>
+                      <select
+                        id="disc-max-pages"
+                        value={maxPages}
+                        onChange={(e) => setMaxPages(Number(e.target.value))}
+                        className="h-9 w-full rounded-lg border border-input bg-card px-3 text-sm"
+                      >
+                        <option value={15}>15 pages (fast)</option>
+                        <option value={25}>25 pages (balanced)</option>
+                        <option value={50}>50 pages (deep)</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="disc-max-hops" className="text-xs">
+                        Link Expansion Depth
+                      </Label>
+                      <select
+                        id="disc-max-hops"
+                        value={maxHops}
+                        onChange={(e) => setMaxHops(Number(e.target.value))}
+                        className="h-9 w-full rounded-lg border border-input bg-card px-3 text-sm"
+                      >
+                        <option value={1}>1 hop</option>
+                        <option value={2}>2 hops (recommended)</option>
+                      </select>
+                    </div>
+                  </div>
+
                   <div className="space-y-1.5">
                     <Label htmlFor="seed-urls">
-                      Permitted Public Source URLs (optional, one per line)
+                      Extra Public Seed URLs (optional — leave blank to auto-discover)
                     </Label>
                     <Textarea
                       id="seed-urls"
-                      placeholder="https://directory.example.org/listings"
+                      placeholder="Optional: https://example-directory.org/listings"
                       value={seedUrlsText}
                       onChange={(e) => setSeedUrlsText(e.target.value)}
                     />
                   </div>
+
+                  {discoveryError && (
+                    <p className="text-xs text-destructive">{discoveryError}</p>
+                  )}
+
                   <div className="flex justify-end gap-2">
                     <Button
                       variant="outline"
@@ -276,8 +384,8 @@ export default function BacklinksPage() {
                       disabled={discoveryMutation.isPending}
                     >
                       {discoveryMutation.isPending
-                        ? "Discovering..."
-                        : "Run Shared Index Discovery"}
+                        ? "Starting..."
+                        : "Start Autonomous Discovery"}
                     </Button>
                   </div>
                 </div>
@@ -362,7 +470,7 @@ export default function BacklinksPage() {
             <div className="flex flex-wrap items-center gap-3 font-mono">
               <span>
                 Shared Index: {coverageQuery.data.shared_public_pages_indexed}{" "}
-                pages
+                pages / {coverageQuery.data.shared_public_links_indexed} links
               </span>
               <span>
                 Last Check:{" "}
@@ -377,13 +485,73 @@ export default function BacklinksPage() {
         </div>
       )}
 
-      {discoverySummary && (
-        <Card className="border-emerald-300 bg-emerald-50/60 dark:border-emerald-800 dark:bg-emerald-950/30">
-          <CardContent className="py-3 text-xs">
-            Discovery completed: {discoverySummary.new_backlinks_discovered} new
-            backlink(s), {discoverySummary.shared_index_pages_reused} cached
-            shared index page(s) reused,{" "}
-            {discoverySummary.shared_index_pages_checked} newly indexed.
+      {latestDiscoveryJob && (
+        <Card>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Badge
+                variant={
+                  latestDiscoveryJob.status === "completed"
+                    ? "success"
+                    : latestDiscoveryJob.status === "failed" ||
+                      latestDiscoveryJob.status === "cancelled"
+                    ? "destructive"
+                    : "warning"
+                }
+              >
+                Discovery: {latestDiscoveryJob.status}
+              </Badge>
+              <span>
+                Public pages processed: {latestDiscoveryJob.pages_crawled}
+                {latestDiscoveryJob.pages_queued > 0
+                  ? ` / ${latestDiscoveryJob.pages_queued}`
+                  : ""}
+              </span>
+              {latestDiscoveryJob.status === "completed" && (
+                <>
+                  <span>
+                    • Backlinks found:{" "}
+                    {Number(
+                      latestDiscoveryJob.summary_json?.new_backlinks_discovered ??
+                        0
+                    )}
+                  </span>
+                  <span>
+                    • Opportunities found:{" "}
+                    {Number(
+                      latestDiscoveryJob.summary_json?.opportunities_discovered ??
+                        0
+                    )}
+                  </span>
+                  <Link
+                    href="/opportunities"
+                    className="font-medium text-ring hover:underline"
+                  >
+                    View Opportunities -&gt;
+                  </Link>
+                </>
+              )}
+              {latestDiscoveryJob.error_message && (
+                <span className="text-destructive">
+                  {latestDiscoveryJob.error_message}
+                </span>
+              )}
+            </div>
+
+            {(latestDiscoveryJob.status === "queued" ||
+              latestDiscoveryJob.status === "running") &&
+              canRunDiscovery && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    cancelDiscoveryMutation.mutate(latestDiscoveryJob.id)
+                  }
+                >
+                  <XCircle className="h-3.5 w-3.5 text-destructive" />
+                  Cancel
+                </Button>
+              )}
           </CardContent>
         </Card>
       )}
@@ -440,8 +608,7 @@ export default function BacklinksPage() {
               <Skeleton className="h-32 w-full" />
             ) : (backlinksQuery.data?.items.length ?? 0) === 0 ? (
               <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                No backlinks recorded yet. Use &ldquo;Add Manual URLs&rdquo; or
-                &ldquo;Run Discovery&rdquo;.
+                No backlinks observed yet. Click &ldquo;Auto-Discover Public Web&rdquo; to crawl curated &amp; public sources, or &ldquo;Add Manual URLs&rdquo;.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -530,7 +697,7 @@ export default function BacklinksPage() {
       >
         <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Backlink History & Score Explanation</DialogTitle>
+            <DialogTitle>Backlink History &amp; Score Explanation</DialogTitle>
             <DialogDescription className="font-mono text-xs">
               {inspectedBacklink?.source_url}
             </DialogDescription>

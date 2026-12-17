@@ -11,7 +11,10 @@ celery_app = Celery(
     "linkpilot",
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
-    include=["app.workers.tasks.crawl_tasks"],
+    include=[
+        "app.workers.tasks.crawl_tasks",
+        "app.workers.tasks.discovery_tasks",
+    ],
 )
 
 celery_app.conf.update(

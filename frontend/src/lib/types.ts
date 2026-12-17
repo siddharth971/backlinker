@@ -319,8 +319,76 @@ export interface DiscoveryRunResponse {
   shared_index_pages_reused: number;
   new_backlinks_discovered: number;
   existing_backlinks_updated: number;
+  opportunities_discovered: number;
   competitor_gap_domains: string[];
+  crawled_domains: string[];
   coverage_note: string;
+}
+
+export interface OpportunityItem {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  curated_source_id: string | null;
+  domain: string;
+  website_url: string;
+  category: string;
+  industry: string;
+  submission_url: string | null;
+  description: string | null;
+  relevance_score: number | null;
+  opportunity_score: number | null;
+  score_breakdown_json: ScoreBreakdown | Record<string, unknown>;
+  submission_available: boolean;
+  verification_status: string;
+  estimated_cost: string | number | null;
+  discovery_source: string;
+  metadata_json: Record<string, unknown>;
+  last_checked_at: string | null;
+  created_at: string;
+}
+
+export interface CuratedSourceItem {
+  id: string;
+  domain: string;
+  website_url: string;
+  category: string;
+  industry: string;
+  submission_url: string | null;
+  description: string | null;
+  submission_available: boolean;
+  verification_status: string;
+  estimated_cost: string | number | null;
+  cost_currency: string;
+  automation_permitted: boolean;
+  is_active: boolean;
+  last_checked_at: string | null;
+  created_at: string;
+}
+
+export interface CompetitorComparisonItem {
+  competitor_id: string;
+  domain: string;
+  name: string | null;
+  last_crawled_at: string | null;
+  observed_referring_domains_count: number;
+  shared_referring_domains_count: number;
+  unique_gap_domains_count: number;
+  outbound_domains_linked_count: number;
+  shared_domains: string[];
+  unique_gap_domains: string[];
+}
+
+export interface CompetitorComparisonResponse {
+  project_domain: string;
+  project_referring_domains_count: number;
+  competitors: CompetitorComparisonItem[];
+  gap_opportunities: {
+    source_domain: string;
+    links_to_competitors: string[];
+    competitors_count: number;
+  }[];
+  data_coverage_note: string;
 }
 
 export interface ScoreSnapshot {

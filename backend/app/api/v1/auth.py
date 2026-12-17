@@ -103,7 +103,9 @@ async def refresh(
     cookie_refresh: str | None = Cookie(default=None, alias="linkpilot_refresh_token"),
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
-    raw_token = cookie_refresh or (payload.refresh_token if payload else None)
+    raw_token = (
+        payload.refresh_token if payload and payload.refresh_token else None
+    ) or cookie_refresh
     if not raw_token:
         raise AppError(
             code="refresh_token_missing",
@@ -128,7 +130,9 @@ async def logout(
     cookie_refresh: str | None = Cookie(default=None, alias="linkpilot_refresh_token"),
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
-    raw_token = cookie_refresh or (payload.refresh_token if payload else None)
+    raw_token = (
+        payload.refresh_token if payload and payload.refresh_token else None
+    ) or cookie_refresh
     await auth_service.revoke_refresh_token(db, raw_refresh_token=raw_token, request=request)
     _clear_refresh_cookie(response)
     return MessageResponse(message="Logged out successfully.")

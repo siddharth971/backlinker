@@ -195,6 +195,54 @@ async def test_full_crawl_workflow_detects_duplicates_broken_links_and_respects_
     assert "missing_h1" in about_issue_types
 
 
+async def test_crawl_progress_callbacks_and_mid_crawl_cancellation():
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/robots.txt"):
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        if url.endswith("/sitemap.xml"):
+            return httpx.Response(
+                200,
+                text=(
+                    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                    "<url><loc>https://fast.example.com/p1</loc></url>"
+                    "<url><loc>https://fast.example.com/p2</loc></url>"
+                    "<url><loc>https://fast.example.com/p3</loc></url>"
+                    "</urlset>"
+                ),
+            )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text="<html><head><title>Page</title></head><body><h1>Hi</h1></body></html>",
+        )
+
+    progress_events: list[tuple[int, int, int]] = []
+    checks = 0
+
+    async def on_progress(crawled: int, queued: int, issues: int) -> None:
+        progress_events.append((crawled, queued, issues))
+
+    async def should_cancel() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks >= 2
+
+    result = await execute_crawl_in_memory(
+        root_url="https://fast.example.com/",
+        max_pages=20,
+        concurrency=1,
+        delay_seconds=0.0,
+        should_cancel=should_cancel,
+        on_progress=on_progress,
+        resolver=_public_resolver,
+        transport=httpx.MockTransport(handler),
+    )
+    assert len(result.pages) == 1
+    assert len(progress_events) == 1
+    assert progress_events[0][0] == 1
+
+
 async def test_crawl_endpoint_rejects_unverified_project():
     org_id = uuid4()
     project_id = uuid4()

@@ -81,6 +81,8 @@ class DiscoveryRunRequest(BaseModel):
     public_seed_urls: list[str] = Field(default_factory=list, max_length=50)
     include_curated: bool = True
     include_competitors: bool = True
+    max_pages: int = Field(default=25, ge=1, le=100)
+    max_hops: int = Field(default=2, ge=0, le=3)
 
 
 class DiscoveryRunResponse(BaseModel):
@@ -88,7 +90,9 @@ class DiscoveryRunResponse(BaseModel):
     shared_index_pages_reused: int
     new_backlinks_discovered: int
     existing_backlinks_updated: int
+    opportunities_discovered: int = 0
     competitor_gap_domains: list[str]
+    crawled_domains: list[str] = Field(default_factory=list)
     coverage_note: str
 
 

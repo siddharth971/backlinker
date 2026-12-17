@@ -4,9 +4,24 @@ import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Plus, Trash2, Users } from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { Info, Plus, RefreshCw, Trash2, Users } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api-client";
-import type { Competitor, PaginatedResponse, Project } from "@/lib/types";
+import type {
+  Competitor,
+  CompetitorComparisonResponse,
+  PaginatedResponse,
+  Project,
+} from "@/lib/types";
 import {
   addCompetitorSchema,
   type AddCompetitorFormValues,
@@ -30,6 +45,7 @@ export default function CompetitorsPage() {
   const queryClient = useQueryClient();
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [serverError, setServerError] = useState<string | null>(null);
+  const [crawlingId, setCrawlingId] = useState<string | null>(null);
 
   const canManage =
     activeMembership?.role === "organization_owner" ||
@@ -53,6 +69,15 @@ export default function CompetitorsPage() {
     queryFn: () => apiFetch<Competitor[]>(`/competitors/${effectiveProjectId}`),
   });
 
+  const comparisonQuery = useQuery({
+    queryKey: ["competitor-comparison", activeOrganizationId, effectiveProjectId],
+    enabled: Boolean(activeOrganizationId && effectiveProjectId),
+    queryFn: () =>
+      apiFetch<CompetitorComparisonResponse>(
+        `/competitors/${effectiveProjectId}/comparison`
+      ),
+  });
+
   const {
     register,
     handleSubmit,
@@ -74,12 +99,34 @@ export default function CompetitorsPage() {
       await queryClient.invalidateQueries({
         queryKey: ["competitors", activeOrganizationId, effectiveProjectId],
       });
+      await queryClient.invalidateQueries({
+        queryKey: ["competitor-comparison", activeOrganizationId, effectiveProjectId],
+      });
     } catch (err) {
       setServerError(
         err instanceof ApiError ? err.message : "Unable to add competitor."
       );
     }
   }
+
+  const crawlMutation = useMutation({
+    mutationFn: (competitorId: string) => {
+      setCrawlingId(competitorId);
+      return apiFetch<Competitor>(
+        `/competitors/${effectiveProjectId}/${competitorId}/crawl`,
+        { method: "POST" }
+      );
+    },
+    onSettled: () => setCrawlingId(null),
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["competitors", activeOrganizationId, effectiveProjectId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["competitor-comparison", activeOrganizationId, effectiveProjectId],
+      });
+    },
+  });
 
   const deleteMutation = useMutation({
     mutationFn: (competitorId: string) =>
@@ -91,8 +138,20 @@ export default function CompetitorsPage() {
       queryClient.invalidateQueries({
         queryKey: ["competitors", activeOrganizationId, effectiveProjectId],
       });
+      queryClient.invalidateQueries({
+        queryKey: ["competitor-comparison", activeOrganizationId, effectiveProjectId],
+      });
     },
   });
+
+  const comparisonChartData =
+    comparisonQuery.data?.competitors.map((c) => ({
+      domain: c.domain,
+      observed_referrers: c.observed_referring_domains_count,
+      shared: c.shared_referring_domains_count,
+      unique_gaps: c.unique_gap_domains_count,
+      outbound_links: c.outbound_domains_linked_count,
+    })) ?? [];
 
   return (
     <div className="space-y-6">
@@ -100,7 +159,7 @@ export default function CompetitorsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Competitors</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Track competitor domains per project. Public outbound comparison crawling executes in Phase 4.
+            Crawl permitted competitor domains and analyze shared vs unique observed referring sources.
           </p>
         </div>
 
@@ -175,7 +234,7 @@ export default function CompetitorsPage() {
             <CardTitle>Tracked Competitors</CardTitle>
           </div>
           <CardDescription>
-            Observed referring-domain overlap metrics appear once competitor crawls run in Phase 4.
+            Click Crawl to inspect permitted competitor sitemaps &amp; outbound links into the shared discovery index.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -219,16 +278,35 @@ export default function CompetitorsPage() {
                           : "Not crawled yet"}
                       </td>
                       <td className="py-3 text-right">
-                        {canManage && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            title="Remove competitor"
-                            onClick={() => deleteMutation.mutate(comp.id)}
-                          >
-                            <Trash2 className="h-4 w-4 text-destructive" />
-                          </Button>
-                        )}
+                        <div className="inline-flex items-center gap-1">
+                          {canManage && (
+                            <>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={crawlingId === comp.id}
+                                onClick={() => crawlMutation.mutate(comp.id)}
+                              >
+                                <RefreshCw
+                                  className={`h-3.5 w-3.5 ${
+                                    crawlingId === comp.id ? "animate-spin" : ""
+                                  }`}
+                                />
+                                {crawlingId === comp.id
+                                  ? "Crawling..."
+                                  : "Crawl"}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                title="Remove competitor"
+                                onClick={() => deleteMutation.mutate(comp.id)}
+                              >
+                                <Trash2 className="h-4 w-4 text-destructive" />
+                              </Button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -238,6 +316,79 @@ export default function CompetitorsPage() {
           )}
         </CardContent>
       </Card>
+
+      {effectiveProjectId && comparisonQuery.data && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Competitor Link Overlap &amp; Gap Comparison</CardTitle>
+            <CardDescription className="flex items-center gap-1.5">
+              <Info className="h-3.5 w-3.5 shrink-0 text-ring" />
+              <span>{comparisonQuery.data.data_coverage_note}</span>
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            {comparisonChartData.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Add competitors and run Crawl or Auto-Discover Public Web to compare domains.
+              </p>
+            ) : (
+              <>
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={comparisonChartData}>
+                      <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
+                      <XAxis dataKey="domain" fontSize={12} />
+                      <YAxis allowDecimals={false} fontSize={12} />
+                      <Tooltip />
+                      <Legend />
+                      <Bar
+                        dataKey="observed_referrers"
+                        name="Observed Referring Domains"
+                        fill="#0284c7"
+                        radius={[4, 4, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="shared"
+                        name="Shared With You"
+                        fill="#10b981"
+                        radius={[4, 4, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="unique_gaps"
+                        name="Gap Opportunities"
+                        fill="#f59e0b"
+                        radius={[4, 4, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="outbound_links"
+                        name="Outbound Domains Linked"
+                        fill="#64748b"
+                        radius={[4, 4, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                {comparisonQuery.data.gap_opportunities.length > 0 && (
+                  <div>
+                    <p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
+                      Domains Linking to Competitors (Not Yet Linking to{" "}
+                      {comparisonQuery.data.project_domain})
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {comparisonQuery.data.gap_opportunities.map((gap) => (
+                        <Badge key={gap.source_domain} variant="outline">
+                          {gap.source_domain} ({gap.competitors_count})
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
