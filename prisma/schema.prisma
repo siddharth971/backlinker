@@ -8,18 +8,35 @@ datasource db {
 }
 
 model Project {
-  id               String     @id @default(cuid())
-  name             String
-  domain           String
-  sitemapUrl       String?
-  lastDiscoveredAt DateTime?
-  createdAt        DateTime   @default(now())
-  updatedAt        DateTime   @updatedAt
-  backlinks        Backlink[]
-  auditRuns        AuditRun[]
-  sitePages        SitePage[]
+  id                       String         @id @default(cuid())
+  name                     String
+  domain                   String
+  sitemapUrl               String?
+  lastDiscoveredAt         DateTime?
+  autopilotEnabled         Boolean        @default(true)
+  autopilotIntervalMinutes Int            @default(360)
+  autopilotStatus          String         @default("IDLE")
+  autopilotMessage         String?
+  nextRunAt                DateTime?
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+  backlinks                Backlink[]
+  auditRuns                AuditRun[]
+  sitePages                SitePage[]
+  autopilotLogs            AutopilotLog[]
 
   @@index([domain])
+}
+
+model AutopilotLog {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage     String
+  message   String
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
 }
 
 model SitePage {

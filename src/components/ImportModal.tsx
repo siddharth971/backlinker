@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { FileSpreadsheet, Sparkles, Upload, X } from "lucide-react";
+import { FileSpreadsheet, HelpCircle, Sparkles, Upload, X } from "lucide-react";
 
 interface ImportModalProps {
   open: boolean;
@@ -20,6 +20,7 @@ export function ImportModal({
 }: ImportModalProps) {
   const [rawText, setRawText] = useState("");
   const [runAudit, setRunAudit] = useState(true);
+  const [showGuide, setShowGuide] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -69,7 +70,7 @@ export function ImportModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-      <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden">
+      <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
@@ -90,18 +91,29 @@ export function ImportModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
-              <Upload className="h-3.5 w-3.5" />
-              Upload CSV / TXT
-              <input
-                type="file"
-                accept=".csv,.tsv,.txt"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
+                <Upload className="h-3.5 w-3.5" />
+                Upload CSV / TXT
+                <input
+                  type="file"
+                  accept=".csv,.tsv,.txt"
+                  onChange={handleFileUpload}
+                  className="hidden"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => setShowGuide((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                <HelpCircle className="h-3.5 w-3.5 text-indigo-500" />
+                How to get backlink URLs?
+              </button>
+            </div>
 
             <button
               type="button"
@@ -112,6 +124,30 @@ export function ImportModal({
               Insert Live Sample CSV
             </button>
           </div>
+
+          {showGuide && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 text-xs text-slate-700 space-y-2">
+              <p className="font-semibold text-indigo-900">
+                Where to find referring URLs for free:
+              </p>
+              <ul className="list-disc pl-4 space-y-1">
+                <li>
+                  <strong>Auto-Discover button:</strong> Close this modal and click{" "}
+                  <strong>Auto-Discover</strong> in the header to scan your sitemap, extract
+                  page content, and collect public backlinks automatically.
+                </li>
+                <li>
+                  <strong>Google Search Console:</strong> Open <em>Links → External links → Top linking pages → Export CSV</em>.
+                </li>
+                <li>
+                  <strong>Bing Webmaster Tools:</strong> Open <em>Backlinks → Download</em>.
+                </li>
+                <li>
+                  <strong>Ahrefs / Moz Free Checkers:</strong> Export or copy the referring URLs and paste them below.
+                </li>
+              </ul>
+            </div>
+          )}
 
           <div>
             <textarea

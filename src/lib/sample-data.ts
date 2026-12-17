@@ -196,6 +196,109 @@ export async function createDemoProjectWithAudit() {
     });
   }
 
+  const demoPages = [
+    {
+      url: "https://example.com/",
+      sitemapSource: "https://example.com/sitemap.xml",
+      httpStatus: 200,
+      title: "Example SaaS — Automated SEO & Backlink Monitoring",
+      metaDescription:
+        "Monitor backlink health, fix 404 target equity leaks, and automate link reclamation outreach.",
+      h1: "Protect & Grow Your Backlink Equity",
+      headingsJson: JSON.stringify([
+        "Real-time Backlink Health Checks",
+        "Automated 301 Redirect Recovery",
+        "Anchor Text & Nofollow Tracking",
+      ]),
+      keywordsJson: JSON.stringify([
+        "backlink",
+        "monitoring",
+        "seo",
+        "reclamation",
+        "redirect",
+      ]),
+      contentSummary:
+        "Monitor backlink health, catch 404 broken targets before rankings drop, and generate context-aware reclamation outreach emails.",
+      wordCount: 940,
+      internalLinksCount: 14,
+      externalLinksCount: 4,
+      linkableAngle:
+        "Core product homepage. Best linked via brand mentions and software directory roundups.",
+      lastCrawledAt: now,
+    },
+    {
+      url: "https://example.com/guides/backlink-health",
+      sitemapSource: "https://example.com/sitemap.xml",
+      httpStatus: 200,
+      title: "Complete Guide to Backlink Health & Link Reclamation",
+      metaDescription:
+        "Learn how to audit lost links, recover broken 404 targets with 301s, and reclaim unlinked brand mentions.",
+      h1: "Complete Guide to Backlink Health & Link Reclamation",
+      headingsJson: JSON.stringify([
+        "Why Backlinks Decay Over Time",
+        "Auditing 404 Target Pages",
+        "Outreach Templates That Convert",
+      ]),
+      keywordsJson: JSON.stringify([
+        "backlink",
+        "health",
+        "reclamation",
+        "outreach",
+        "dofollow",
+      ]),
+      contentSummary:
+        "Step-by-step guide covering link decay rates, HTTP status checks, redirect chains, and email templates for reclaiming lost editorial backlinks.",
+      wordCount: 2150,
+      internalLinksCount: 18,
+      externalLinksCount: 9,
+      linkableAngle:
+        "Educational resource (2150 words) on backlink, health, reclamation. Ideal for resource pages & broken-link replacement.",
+      lastCrawledAt: now,
+    },
+    {
+      url: "https://example.com/pricing",
+      sitemapSource: "https://example.com/sitemap.xml",
+      httpStatus: 200,
+      title: "Pricing — Example SaaS",
+      metaDescription: "Simple plans for solo founders and SEO agencies.",
+      h1: "Transparent Pricing for Growing Teams",
+      headingsJson: JSON.stringify(["Starter Plan", "Agency Plan", "FAQ"]),
+      keywordsJson: JSON.stringify(["pricing", "agency", "starter", "plans"]),
+      contentSummary:
+        "Compare Starter and Agency plans with automated weekly link crawls and unlimited CSV exports.",
+      wordCount: 420,
+      internalLinksCount: 8,
+      externalLinksCount: 1,
+      linkableAngle:
+        "Target keywords: pricing, agency, starter. Add an ROI calculator to increase organic links.",
+      lastCrawledAt: now,
+    },
+  ];
+
+  for (const page of demoPages) {
+    await prisma.sitePage.upsert({
+      where: {
+        projectId_url: {
+          projectId: project.id,
+          url: page.url,
+        },
+      },
+      update: page,
+      create: {
+        projectId: project.id,
+        ...page,
+      },
+    });
+  }
+
+  await prisma.project.update({
+    where: { id: project.id },
+    data: {
+      sitemapUrl: "https://example.com/sitemap.xml",
+      lastDiscoveredAt: now,
+    },
+  });
+
   await prisma.auditRun.create({
     data: {
       projectId: project.id,

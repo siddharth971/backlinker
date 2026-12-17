@@ -6,9 +6,11 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Compass,
   Download,
   ExternalLink,
   FileCode2,
+  FileText,
   FolderPlus,
   Globe,
   Link2,
@@ -23,9 +25,11 @@ import {
 import { BacklinkInspector } from "./BacklinkInspector";
 import { ImportModal } from "./ImportModal";
 import { NewProjectModal } from "./NewProjectModal";
+import { SitePagesView } from "./SitePagesView";
 import { RelBadge, StatusBadge } from "./StatusBadge";
 import type {
   BacklinkItem,
+  DiscoveryReportSummary,
   ProjectDetailResponse,
   ProjectSummary,
 } from "./types";
@@ -51,7 +55,11 @@ export function DashboardClient() {
 
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [activeTab, setActiveTab] = useState<"backlinks" | "pages">("backlinks");
   const [auditing, setAuditing] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
+  const [discoveryReport, setDiscoveryReport] =
+    useState<DiscoveryReportSummary | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [seedingDemo, setSeedingDemo] = useState(false);
 
@@ -216,6 +224,34 @@ export function DashboardClient() {
     }
   }
 
+  async function handleRunDiscover() {
+    if (!selectedProjectId) return;
+    setDiscovering(true);
+    setDiscoveryReport(null);
+    try {
+      const res = await fetch(`/api/projects/${selectedProjectId}/discover`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ maxPages: 20, runAudit: true }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setDiscoveryReport(data);
+        showToast(
+          `Explored ${data.pagesExplored} pages & collected ${data.newBacklinksImported} new backlinks.`
+        );
+        await Promise.all([
+          fetchProjects(selectedProjectId),
+          fetchProjectDetail(selectedProjectId, statusFilter, searchQuery),
+        ]);
+      } else {
+        showToast(data.error ?? "Auto-discovery failed.");
+      }
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
   async function handleSeedDemo() {
     setSeedingDemo(true);
     try {
@@ -304,6 +340,7 @@ export function DashboardClient() {
                     setStatusFilter("ALL");
                     setSearchQuery("");
                     setInspectedBacklink(null);
+                    setDiscoveryReport(null);
                   }}
                   className={`group flex items-center justify-between rounded-xl px-3 py-2.5 cursor-pointer transition-colors ${
                     active
@@ -423,6 +460,17 @@ export function DashboardClient() {
 
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
+                  onClick={handleRunDiscover}
+                  disabled={discovering || auditing}
+                  className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100 shadow-2xs disabled:opacity-50"
+                >
+                  <Compass
+                    className={`h-4 w-4 ${discovering ? "animate-spin" : ""}`}
+                  />
+                  {discovering ? "Exploring Site..." : "Auto-Discover"}
+                </button>
+
+                <button
                   onClick={() => setShowImport(true)}
                   className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
                 >
@@ -464,6 +512,52 @@ export function DashboardClient() {
                 )}
               </div>
             </header>
+
+            {/* Discovery Summary Banner */}
+            {discoveryReport && (
+              <section className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 font-semibold text-indigo-950">
+                    <Compass className="h-4 w-4 text-indigo-600" />
+                    <span>
+                      Auto-Discovery Complete: {discoveryReport.pagesExplored} site pages
+                      analyzed, {discoveryReport.backlinksFound} backlinks found (
+                      {discoveryReport.newBacklinksImported} newly added & audited)
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-indigo-800">
+                    <span>
+                      Sitemap:{" "}
+                      <span className="font-mono">
+                        {discoveryReport.sitemapUrl ?? "Homepage internal crawl"}
+                      </span>
+                    </span>
+                    {discoveryReport.sourceStats.map((s) => (
+                      <span
+                        key={s.source}
+                        className="rounded-full bg-white/80 border border-indigo-200 px-2.5 py-0.5 text-[11px]"
+                      >
+                        {s.source}: <strong>{s.count}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => setActiveTab("pages")}
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700"
+                  >
+                    View Page Content ({discoveryReport.pagesExplored})
+                  </button>
+                  <button
+                    onClick={() => setDiscoveryReport(null)}
+                    className="rounded-lg px-2 py-1.5 text-indigo-700 hover:bg-indigo-100"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </section>
+            )}
 
             {/* KPI Cards */}
             <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -557,6 +651,55 @@ export function DashboardClient() {
               </div>
             </section>
 
+            {/* Workspace Section Tabs */}
+            <div className="flex items-center gap-2 border-b border-slate-200 pb-0.5">
+              <button
+                onClick={() => setActiveTab("backlinks")}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                  activeTab === "backlinks"
+                    ? "border-indigo-600 text-indigo-600"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <Link2 className="h-4 w-4" />
+                Backlinks Audit
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                  {summary?.total ?? 0}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab("pages")}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                  activeTab === "pages"
+                    ? "border-indigo-600 text-indigo-600"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <FileText className="h-4 w-4" />
+                Sitemap & Page Content
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                  {detail.sitePages?.length ?? 0}
+                </span>
+              </button>
+            </div>
+
+            {activeTab === "pages" ? (
+              <SitePagesView
+                pages={detail.sitePages ?? []}
+                backlinks={detail.backlinks}
+                sitemapUrl={detail.project.sitemapUrl}
+                lastDiscoveredAt={detail.project.lastDiscoveredAt}
+                discovering={discovering}
+                onRunDiscover={handleRunDiscover}
+                onFilterBacklinksForUrl={(pagePath) => {
+                  setSearchQuery(pagePath);
+                  setStatusFilter("ALL");
+                  setActiveTab("backlinks");
+                }}
+              />
+            ) : (
+              <>
             {/* Analytics Strip: Link Attributes & Top Anchors */}
             {summary && summary.total > 0 && (
               <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -679,13 +822,27 @@ export function DashboardClient() {
                       : "No backlinks match the current filter."}
                   </p>
                   {summary?.total === 0 && (
-                    <button
-                      onClick={() => setShowImport(true)}
-                      className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-                    >
-                      <Upload className="h-4 w-4" />
-                      Import CSV or URLs
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                      <button
+                        onClick={handleRunDiscover}
+                        disabled={discovering}
+                        className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        <Compass
+                          className={`h-4 w-4 ${discovering ? "animate-spin" : ""}`}
+                        />
+                        {discovering
+                          ? "Exploring Sitemap & Collecting..."
+                          : "Auto-Discover Sitemap & Backlinks"}
+                      </button>
+                      <button
+                        onClick={() => setShowImport(true)}
+                        className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Upload className="h-4 w-4" />
+                        Import CSV or URLs
+                      </button>
+                    </div>
                   )}
                 </div>
               ) : (
@@ -824,6 +981,8 @@ export function DashboardClient() {
                 </div>
               )}
             </section>
+              </>
+            )}
           </div>
         )}
       </main>

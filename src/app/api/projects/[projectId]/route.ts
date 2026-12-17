@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { enqueueAutonomousPipeline } from "@/lib/autopilot";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(
@@ -24,10 +25,21 @@ export async function GET(
     return NextResponse.json({ error: "Project not found" }, { status: 404 });
   }
 
-  const allBacklinks = await prisma.backlink.findMany({
-    where: { projectId },
-    orderBy: [{ domainRating: "desc" }, { createdAt: "desc" }],
-  });
+  const [allBacklinks, sitePages, autopilotLogs] = await Promise.all([
+    prisma.backlink.findMany({
+      where: { projectId },
+      orderBy: [{ domainRating: "desc" }, { createdAt: "desc" }],
+    }),
+    prisma.sitePage.findMany({
+      where: { projectId },
+      orderBy: [{ wordCount: "desc" }, { createdAt: "asc" }],
+    }),
+    prisma.autopilotLog.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "desc" },
+      take: 25,
+    }),
+  ]);
 
   const filtered = allBacklinks.filter((b) => {
     if (status && status !== "ALL") {
@@ -79,14 +91,68 @@ export async function GET(
   return NextResponse.json({
     project,
     backlinks: filtered,
+    sitePages,
+    autopilotLogs,
     summary: {
       total: allBacklinks.length,
+      sitePagesCount: sitePages.length,
       avgHealthScore: scoreCount > 0 ? Math.round(scoreSum / scoreCount) : null,
       statusCounts,
       relCounts,
       topAnchors,
     },
   });
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ projectId: string }> }
+) {
+  const { projectId } = await context.params;
+  try {
+    const body = (await request.json()) as {
+      autopilotEnabled?: boolean;
+      autopilotIntervalMinutes?: number;
+      runNow?: boolean;
+    };
+
+    const existing = await prisma.project.findUnique({ where: { id: projectId } });
+    if (!existing) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    const intervalMinutes =
+      typeof body.autopilotIntervalMinutes === "number" &&
+      body.autopilotIntervalMinutes >= 15
+        ? Math.floor(body.autopilotIntervalMinutes)
+        : existing.autopilotIntervalMinutes;
+
+    const autopilotEnabled =
+      typeof body.autopilotEnabled === "boolean"
+        ? body.autopilotEnabled
+        : existing.autopilotEnabled;
+
+    const nextRunAt = autopilotEnabled
+      ? existing.nextRunAt ?? new Date(Date.now() + intervalMinutes * 60_000)
+      : null;
+
+    const project = await prisma.project.update({
+      where: { id: projectId },
+      data: {
+        autopilotEnabled,
+        autopilotIntervalMinutes: intervalMinutes,
+        nextRunAt,
+      },
+    });
+
+    if (body.runNow) {
+      enqueueAutonomousPipeline(project.id);
+    }
+
+    return NextResponse.json({ project });
+  } catch {
+    return NextResponse.json({ error: "Failed to update autopilot settings" }, { status: 400 });
+  }
 }
 
 export async function DELETE(
