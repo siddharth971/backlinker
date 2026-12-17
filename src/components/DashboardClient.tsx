@@ -5,13 +5,14 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  Bot,
   CheckCircle2,
+  Clock,
   Compass,
   Download,
   ExternalLink,
   FileCode2,
   FileText,
-  FolderPlus,
   Globe,
   Link2,
   Play,
@@ -46,6 +47,15 @@ const FILTER_TABS = [
   { key: "PENDING", label: "Pending" },
 ];
 
+const AUTOPILOT_STEPS = [
+  { key: "DISCOVERING_SITEMAP", label: "1. Find Sitemap" },
+  { key: "ANALYZING_PAGES", label: "2. Analyze Page Content" },
+  { key: "COLLECTING_BACKLINKS", label: "3. Collect Backlinks" },
+  { key: "AUDITING_BACKLINKS", label: "4. Audit & Generate Fixes" },
+];
+
+const ACTIVE_AUTOPILOT_STATUSES = new Set(AUTOPILOT_STEPS.map((s) => s.key));
+
 export function DashboardClient() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -55,9 +65,13 @@ export function DashboardClient() {
 
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<"backlinks" | "pages">("backlinks");
+  const [activeTab, setActiveTab] = useState<"backlinks" | "pages" | "autopilot">(
+    "backlinks"
+  );
   const [auditing, setAuditing] = useState(false);
   const [discovering, setDiscovering] = useState(false);
+  const [quickDomain, setQuickDomain] = useState("");
+  const [creatingQuick, setCreatingQuick] = useState(false);
   const [discoveryReport, setDiscoveryReport] =
     useState<DiscoveryReportSummary | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
@@ -150,6 +164,25 @@ export function DashboardClient() {
     }, 120);
     return () => clearTimeout(timer);
   }, [selectedProjectId, statusFilter, searchQuery, fetchProjectDetail]);
+
+  const currentAutopilotStatus = detail?.project.autopilotStatus ?? "IDLE";
+  const isAutopilotRunning = ACTIVE_AUTOPILOT_STATUSES.has(currentAutopilotStatus);
+
+  useEffect(() => {
+    if (!selectedProjectId || !isAutopilotRunning) return;
+    const interval = setInterval(() => {
+      fetchProjectDetail(selectedProjectId, statusFilter, searchQuery);
+      fetchProjects(selectedProjectId);
+    }, 2000);
+    return () => clearInterval(interval);
+  }, [
+    selectedProjectId,
+    isAutopilotRunning,
+    statusFilter,
+    searchQuery,
+    fetchProjectDetail,
+    fetchProjects,
+  ]);
 
   async function handleRunAudit(onlyPending = false) {
     if (!selectedProjectId) return;
@@ -252,6 +285,67 @@ export function DashboardClient() {
     }
   }
 
+  async function handleQuickStart(e: React.FormEvent) {
+    e.preventDefault();
+    if (!quickDomain.trim()) return;
+    setCreatingQuick(true);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          domain: quickDomain.trim(),
+          autopilotEnabled: true,
+          autopilotIntervalMinutes: 360,
+          autoStart: true,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setQuickDomain("");
+        await fetchProjects(data.project.id);
+        showToast("Autopilot started! Exploring sitemap & collecting backlinks automatically.");
+      } else {
+        showToast(data.error ?? "Could not start Autopilot.");
+      }
+    } finally {
+      setCreatingQuick(false);
+    }
+  }
+
+  async function handleStartAutopilotNow() {
+    if (!selectedProjectId) return;
+    const res = await fetch(`/api/projects/${selectedProjectId}/autopilot`, {
+      method: "POST",
+    });
+    if (res.ok) {
+      showToast("Autonomous pipeline started in the background.");
+      await Promise.all([
+        fetchProjects(selectedProjectId),
+        fetchProjectDetail(selectedProjectId, statusFilter, searchQuery),
+      ]);
+    }
+  }
+
+  async function handleUpdateAutopilot(patch: {
+    autopilotEnabled?: boolean;
+    autopilotIntervalMinutes?: number;
+  }) {
+    if (!selectedProjectId) return;
+    const res = await fetch(`/api/projects/${selectedProjectId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      await Promise.all([
+        fetchProjects(selectedProjectId),
+        fetchProjectDetail(selectedProjectId, statusFilter, searchQuery),
+      ]);
+      showToast("Autopilot schedule updated.");
+    }
+  }
+
   async function handleSeedDemo() {
     setSeedingDemo(true);
     try {
@@ -350,7 +444,11 @@ export function DashboardClient() {
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <Globe className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
+                      {ACTIVE_AUTOPILOT_STATUSES.has(p.autopilotStatus) ? (
+                        <RefreshCw className="h-3.5 w-3.5 text-indigo-400 animate-spin shrink-0" />
+                      ) : (
+                        <Globe className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
+                      )}
                       <span className="text-sm font-medium truncate">{p.name}</span>
                     </div>
                     <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400 pl-5.5">
@@ -402,36 +500,50 @@ export function DashboardClient() {
 
         {!selectedProjectId || !detail ? (
           <div className="flex-1 flex items-center justify-center p-8">
-            <div className="max-w-lg w-full rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs space-y-5">
+            <div className="max-w-xl w-full rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs space-y-6">
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
-                <Activity className="h-7 w-7" />
+                <Bot className="h-7 w-7" />
               </div>
               <div className="space-y-2">
                 <h1 className="text-xl font-bold text-slate-900">
-                  Turn Lost & Broken Backlinks Into Recovered SEO Equity
+                  Zero-Touch Autonomous SEO & Backlink Improver
                 </h1>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Import your backlinks from Ahrefs, Semrush, or Google Search
-                  Console. Backlinker crawls each referring page live to catch 404
-                  targets, removed links, redirect chains, and nofollow changes—then
-                  generates 301 rules and outreach drafts.
+                  Just enter your website domain once. Backlinker automatically finds
+                  your sitemap, analyzes every page&apos;s content, collects backlinks,
+                  audits them live, generates 301 & outreach fixes, and re-monitors on
+                  autopilot.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <form
+                onSubmit={handleQuickStart}
+                className="flex flex-col sm:flex-row gap-2.5 max-w-md mx-auto"
+              >
+                <input
+                  type="text"
+                  required
+                  value={quickDomain}
+                  onChange={(e) => setQuickDomain(e.target.value)}
+                  placeholder="Enter your domain (e.g. example.com)"
+                  className="flex-1 rounded-xl border border-slate-300 px-4 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
                 <button
-                  onClick={() => setShowNewProject(true)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-indigo-700"
+                  type="submit"
+                  disabled={creatingQuick}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 shrink-0"
                 >
-                  <FolderPlus className="h-4 w-4" />
-                  Add Your First Site
+                  <Bot className="h-4 w-4" />
+                  {creatingQuick ? "Starting..." : "Start Autopilot"}
                 </button>
+              </form>
+              <div className="pt-1">
                 <button
                   onClick={handleSeedDemo}
                   disabled={seedingDemo}
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
                 >
-                  <Sparkles className="h-4 w-4 text-amber-500" />
-                  {seedingDemo ? "Loading..." : "Explore Demo Project"}
+                  <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                  {seedingDemo ? "Loading..." : "Or Explore Demo Project"}
                 </button>
               </div>
             </div>
@@ -459,15 +571,58 @@ export function DashboardClient() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
+                <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs shadow-2xs">
+                  <button
+                    onClick={() =>
+                      handleUpdateAutopilot({
+                        autopilotEnabled: !detail.project.autopilotEnabled,
+                      })
+                    }
+                    className={`inline-flex items-center gap-1.5 font-semibold ${
+                      detail.project.autopilotEnabled
+                        ? "text-emerald-700"
+                        : "text-slate-500"
+                    }`}
+                    title="Toggle autonomous background monitoring"
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        detail.project.autopilotEnabled
+                          ? isAutopilotRunning
+                            ? "bg-indigo-500 animate-ping"
+                            : "bg-emerald-500"
+                          : "bg-slate-300"
+                      }`}
+                    />
+                    Autopilot {detail.project.autopilotEnabled ? "ON" : "OFF"}
+                  </button>
+                  <span className="text-slate-300">|</span>
+                  <select
+                    value={detail.project.autopilotIntervalMinutes}
+                    onChange={(e) =>
+                      handleUpdateAutopilot({
+                        autopilotIntervalMinutes: Number(e.target.value),
+                      })
+                    }
+                    className="bg-transparent text-slate-600 font-medium focus:outline-none cursor-pointer"
+                  >
+                    <option value={60}>1h</option>
+                    <option value={360}>6h</option>
+                    <option value={1440}>24h</option>
+                  </select>
+                </div>
+
                 <button
-                  onClick={handleRunDiscover}
-                  disabled={discovering || auditing}
-                  className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100 shadow-2xs disabled:opacity-50"
+                  onClick={handleStartAutopilotNow}
+                  disabled={isAutopilotRunning || discovering || auditing}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 shadow-2xs disabled:opacity-50"
                 >
-                  <Compass
-                    className={`h-4 w-4 ${discovering ? "animate-spin" : ""}`}
-                  />
-                  {discovering ? "Exploring Site..." : "Auto-Discover"}
+                  {isAutopilotRunning ? (
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Bot className="h-4 w-4" />
+                  )}
+                  {isAutopilotRunning ? "Autopilot Running..." : "Run Full Autopilot"}
                 </button>
 
                 <button
@@ -475,20 +630,20 @@ export function DashboardClient() {
                   className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
                 >
                   <Upload className="h-4 w-4 text-slate-500" />
-                  Import Backlinks
+                  Import CSV
                 </button>
 
                 <button
                   onClick={() => handleRunAudit(false)}
-                  disabled={auditing || summary?.total === 0}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 shadow-2xs disabled:opacity-50"
+                  disabled={auditing || isAutopilotRunning || summary?.total === 0}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 shadow-2xs disabled:opacity-50"
                 >
                   {auditing ? (
                     <RefreshCw className="h-4 w-4 animate-spin" />
                   ) : (
-                    <Play className="h-4 w-4" />
+                    <Play className="h-4 w-4 text-slate-500" />
                   )}
-                  {auditing ? "Crawling Links..." : "Run Live Audit"}
+                  Re-Audit
                 </button>
 
                 {summary && summary.total > 0 && (
@@ -512,6 +667,51 @@ export function DashboardClient() {
                 )}
               </div>
             </header>
+
+            {/* Live Autonomous Progress Stepper */}
+            {isAutopilotRunning && (
+              <section className="rounded-2xl border border-indigo-200 bg-indigo-50/80 p-5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 text-sm font-semibold text-indigo-950">
+                    <RefreshCw className="h-4 w-4 text-indigo-600 animate-spin" />
+                    <span>Autopilot is working automatically...</span>
+                  </div>
+                  <span className="text-xs text-indigo-700 font-medium">
+                    {detail.project.autopilotMessage}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                  {AUTOPILOT_STEPS.map((step, idx) => {
+                    const currentIdx = AUTOPILOT_STEPS.findIndex(
+                      (s) => s.key === currentAutopilotStatus
+                    );
+                    const done = idx < currentIdx;
+                    const active = idx === currentIdx;
+                    return (
+                      <div
+                        key={step.key}
+                        className={`rounded-xl border px-3 py-2 text-xs font-medium flex items-center gap-2 ${
+                          active
+                            ? "border-indigo-500 bg-white text-indigo-700 shadow-2xs"
+                            : done
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : "border-indigo-100 bg-white/50 text-slate-400"
+                        }`}
+                      >
+                        {done ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                        ) : active ? (
+                          <RefreshCw className="h-3.5 w-3.5 text-indigo-600 animate-spin shrink-0" />
+                        ) : (
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">{step.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {/* Discovery Summary Banner */}
             {discoveryReport && (
@@ -682,9 +882,73 @@ export function DashboardClient() {
                   {detail.sitePages?.length ?? 0}
                 </span>
               </button>
+
+              <button
+                onClick={() => setActiveTab("autopilot")}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                  activeTab === "autopilot"
+                    ? "border-indigo-600 text-indigo-600"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <Bot className="h-4 w-4" />
+                Autopilot Log
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                  {detail.autopilotLogs?.length ?? 0}
+                </span>
+              </button>
             </div>
 
-            {activeTab === "pages" ? (
+            {activeTab === "autopilot" ? (
+              <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-2xs">
+                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      Autonomous Activity Log
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      {detail.project.nextRunAt && detail.project.autopilotEnabled
+                        ? `Next scheduled cycle: ${new Date(
+                            detail.project.nextRunAt
+                          ).toLocaleString()}`
+                        : "Automatic background cycles run when Autopilot is ON"}
+                    </p>
+                  </div>
+                  <button
+                    onClick={handleStartAutopilotNow}
+                    disabled={isAutopilotRunning}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    <Bot className="h-3.5 w-3.5" />
+                    {isAutopilotRunning ? "Running..." : "Trigger Cycle Now"}
+                  </button>
+                </div>
+                {(!detail.autopilotLogs || detail.autopilotLogs.length === 0) ? (
+                  <div className="p-10 text-center text-xs text-slate-500">
+                    No autonomous runs recorded yet. Click Trigger Cycle Now to start.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {detail.autopilotLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="px-5 py-3.5 flex items-start justify-between gap-4 text-xs"
+                      >
+                        <div className="flex items-start gap-3">
+                          <span className="rounded-md bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 shrink-0">
+                            {log.stage}
+                          </span>
+                          <span className="text-slate-800">{log.message}</span>
+                        </div>
+                        <span className="text-slate-400 whitespace-nowrap shrink-0">
+                          {new Date(log.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : activeTab === "pages" ? (
               <SitePagesView
                 pages={detail.sitePages ?? []}
                 backlinks={detail.backlinks}
@@ -992,7 +1256,7 @@ export function DashboardClient() {
         onClose={() => setShowNewProject(false)}
         onCreated={(id) => {
           fetchProjects(id);
-          showToast("Site project created.");
+          showToast("Site added—Autopilot is running automatically.");
         }}
       />
 
