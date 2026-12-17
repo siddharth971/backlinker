@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { discoverPublicBacklinks } from "../backlink-discovery";
 import { exploreSiteFromSitemap } from "../sitemap-crawler";
+import { extractExternalUrlsFromText } from "../url-utils";
 
 describe("exploreSiteFromSitemap", () => {
   it("reads robots.txt sitemap index, explores child sitemaps, and extracts page content details", async () => {
@@ -212,6 +213,17 @@ describe("discoverPublicBacklinks", () => {
           ],
         });
       }
+      if (url.includes("www.googleapis.com/customsearch/v1")) {
+        return Response.json({
+          items: [
+            {
+              link: "https://designrush.com/agency/profile/acme",
+              title: "Acme on DesignRush",
+              snippet: "Leading agency acme.test",
+            },
+          ],
+        });
+      }
       return new Response("Not found", { status: 404 });
     };
 
@@ -222,14 +234,35 @@ describe("discoverPublicBacklinks", () => {
         serperApiKey: "test-serper",
         dataforseoLogin: "u",
         dataforseoPassword: "p",
+        googleCseApiKey: "test-gkey",
+        googleCseCx: "test-cx",
       },
     });
 
-    assert.equal(report.backlinks.length, 7);
+    assert.equal(report.backlinks.length, 8);
     assert.equal(report.sourceStats.every((s) => s.ok && s.count === 1), true);
     const soLink = report.backlinks.find((b) => b.sourceDomain === "stackoverflow.com");
     assert.equal(soLink?.targetUrl, "https://acme.test/guides/seo-benchmark");
     const dfsLink = report.backlinks.find((b) => b.sourceDomain === "goodfirms.co");
     assert.equal(dfsLink?.domainRating, 75);
+    const cseLink = report.backlinks.find((b) => b.sourceDomain === "designrush.com");
+    assert.equal(cseLink?.discoverySource, "Google Custom Search");
+  });
+});
+
+describe("extractExternalUrlsFromText", () => {
+  it("extracts unique external referring URLs while ignoring Google and own domain", () => {
+    const mixed = `
+      https://www.google.com/search?q=eleorex.com
+      https://eleorex.com/about-us
+      Check out https://clutch.co/profile/eleorex-technologies, and also
+      https://www.goodfirms.co/company/eleorex-technologies.
+      https://clutch.co/profile/eleorex-technologies
+    `;
+    const urls = extractExternalUrlsFromText(mixed, "eleorex.com");
+    assert.deepEqual(urls, [
+      "https://clutch.co/profile/eleorex-technologies",
+      "https://www.goodfirms.co/company/eleorex-technologies",
+    ]);
   });
 });

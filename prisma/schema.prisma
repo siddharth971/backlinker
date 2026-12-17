@@ -44,6 +44,8 @@ model AppSetting {
   serperApiKey       String?
   dataforseoLogin    String?
   dataforseoPassword String?
+  googleCseApiKey    String?
+  googleCseCx        String?
   updatedAt          DateTime @updatedAt
 }
 

@@ -25,6 +25,7 @@ import {
   Upload,
 } from "lucide-react";
 import { BacklinkInspector } from "./BacklinkInspector";
+import { GoogleBrowserModal } from "./GoogleBrowserModal";
 import { ImportModal } from "./ImportModal";
 import { NewProjectModal } from "./NewProjectModal";
 import { SettingsModal } from "./SettingsModal";
@@ -81,6 +82,7 @@ export function DashboardClient() {
 
   const [showNewProject, setShowNewProject] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showGoogleBrowser, setShowGoogleBrowser] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [inspectedBacklink, setInspectedBacklink] = useState<BacklinkItem | null>(
     null
@@ -639,6 +641,14 @@ export function DashboardClient() {
                 </button>
 
                 <button
+                  onClick={() => setShowGoogleBrowser(true)}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
+                >
+                  <Search className="h-4 w-4 text-indigo-500" />
+                  Google Browser
+                </button>
+
+                <button
                   onClick={() => setShowImport(true)}
                   className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
                 >
@@ -1118,11 +1128,18 @@ export function DashboardClient() {
                           </button>
                         )}
                         <button
-                          onClick={() => setShowSettings(true)}
+                          onClick={() => setShowGoogleBrowser(true)}
                           className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
                         >
+                          <Search className="h-3.5 w-3.5" />
+                          Search Google in Browser
+                        </button>
+                        <button
+                          onClick={() => setShowSettings(true)}
+                          className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
                           <KeyRound className="h-3.5 w-3.5" />
-                          Connect Google / DataForSEO Key
+                          Connect Google / Serper Key
                         </button>
                         <button
                           onClick={() => setShowImport(true)}
@@ -1300,6 +1317,23 @@ export function DashboardClient() {
           }
         }}
       />
+
+      {detail && (
+        <GoogleBrowserModal
+          open={showGoogleBrowser}
+          projectId={detail.project.id}
+          projectName={detail.project.name}
+          projectDomain={detail.project.domain}
+          onClose={() => setShowGoogleBrowser(false)}
+          onImported={async (count) => {
+            showToast(`Imported & audited ${count} URL(s) from Google Search.`);
+            await Promise.all([
+              fetchProjects(detail.project.id),
+              fetchProjectDetail(detail.project.id, statusFilter, searchQuery),
+            ]);
+          }}
+        />
+      )}
 
       {detail && (
         <ImportModal

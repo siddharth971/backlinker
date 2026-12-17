@@ -93,3 +93,52 @@ export function suggestParentUrl(targetUrl: string, projectDomain: string): stri
     return `https://${projectDomain}/`;
   }
 }
+
+const IGNORED_SEARCH_HOSTS = [
+  "google.com",
+  "google.co.in",
+  "google.co.uk",
+  "google.ca",
+  "accounts.google.com",
+  "support.google.com",
+  "policies.google.com",
+  "maps.google.com",
+  "translate.google.com",
+  "webcache.googleusercontent.com",
+  "gstatic.com",
+  "googleapis.com",
+  "googletagmanager.com",
+  "w3.org",
+  "schema.org",
+];
+
+export function extractExternalUrlsFromText(
+  rawText: string,
+  projectDomain: string
+): string[] {
+  const root = normalizeDomain(projectDomain);
+  const matches = rawText.match(/https?:\/\/[^\s"'<>()[\]]+/gi) ?? [];
+  const seen = new Set<string>();
+
+  for (const raw of matches) {
+    const cleaned = raw.replace(/[.,;:!?)]+$/, "");
+    try {
+      const parsed = new URL(cleaned);
+      const host = parsed.hostname.replace(/^www\./, "").toLowerCase();
+      if (!host || !host.includes(".")) continue;
+      if (host === root || host.endsWith(`.${root}`)) continue;
+      if (
+        IGNORED_SEARCH_HOSTS.some(
+          (ignored) => host === ignored || host.endsWith(`.${ignored}`)
+        )
+      ) {
+        continue;
+      }
+      seen.add(parsed.toString());
+    } catch {
+      // skip invalid URLs
+    }
+  }
+
+  return Array.from(seen);
+}

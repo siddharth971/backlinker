@@ -13,6 +13,8 @@ export interface DiscoveryCredentials {
   serperApiKey?: string | null;
   dataforseoLogin?: string | null;
   dataforseoPassword?: string | null;
+  googleCseApiKey?: string | null;
+  googleCseCx?: string | null;
 }
 
 export interface DiscoveryOptions {
@@ -416,6 +418,67 @@ async function discoverFromDataForSeo(
   }
 }
 
+async function discoverFromGoogleCse(
+  domain: string,
+  knownPageUrls: string[],
+  apiKey: string,
+  cx: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number
+): Promise<{ items: DiscoveredBacklink[]; ok: boolean }> {
+  try {
+    const items: DiscoveredBacklink[] = [];
+    let anyOk = false;
+
+    for (const start of [1, 11]) {
+      const endpoint = `https://www.googleapis.com/customsearch/v1?key=${encodeURIComponent(
+        apiKey
+      )}&cx=${encodeURIComponent(cx)}&q=${encodeURIComponent(
+        `"${domain}" -site:${domain}`
+      )}&num=10&start=${start}`;
+
+      const res = await fetchFn(endpoint, {
+        headers: { "User-Agent": BOT_UA },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) break;
+      anyOk = true;
+
+      const data = (await res.json()) as {
+        items?: Array<{
+          link?: string;
+          title?: string;
+          snippet?: string;
+        }>;
+      };
+
+      const rows = data.items ?? [];
+      for (const row of rows) {
+        if (!row.link) continue;
+        const sourceUrl = ensureHttpUrl(row.link);
+        if (!sourceUrl || matchesDomain(sourceUrl, domain)) continue;
+        items.push({
+          sourceUrl,
+          targetUrl: matchBestKnownTarget(
+            `${row.snippet ?? ""} ${row.title ?? ""}`,
+            domain,
+            knownPageUrls
+          ),
+          sourceDomain: extractDomain(sourceUrl),
+          expectedAnchor: row.title ?? undefined,
+          discoverySource: "Google Custom Search",
+        });
+      }
+
+      if (rows.length < 10) break;
+    }
+
+    return { items, ok: anyOk };
+  } catch {
+    return { items: [], ok: false };
+  }
+}
+
 export async function discoverPublicBacklinks(
   domain: string,
   options: DiscoveryOptions = {}
@@ -431,6 +494,11 @@ export async function discoverPublicBacklinks(
   const dfsPassword =
     options.credentials?.dataforseoPassword?.trim() ||
     process.env.DATAFORSEO_PASSWORD?.trim();
+  const googleCseKey =
+    options.credentials?.googleCseApiKey?.trim() ||
+    process.env.GOOGLE_CSE_API_KEY?.trim();
+  const googleCseCx =
+    options.credentials?.googleCseCx?.trim() || process.env.GOOGLE_CSE_CX?.trim();
 
   const tasks: Array<
     Promise<{ name: string; result: { items: DiscoveredBacklink[]; ok: boolean } }>
@@ -472,6 +540,19 @@ export async function discoverPublicBacklinks(
         fetchFn,
         timeoutMs
       ).then((result) => ({ name: "DataForSEO", result }))
+    );
+  }
+
+  if (googleCseKey && googleCseCx) {
+    tasks.push(
+      discoverFromGoogleCse(
+        domain,
+        knownPageUrls,
+        googleCseKey,
+        googleCseCx,
+        fetchFn,
+        timeoutMs
+      ).then((result) => ({ name: "Google Custom Search", result }))
     );
   }
 

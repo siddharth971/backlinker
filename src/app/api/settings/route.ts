@@ -15,8 +15,14 @@ export async function GET() {
       (row?.dataforseoLogin && row?.dataforseoPassword) ||
         (process.env.DATAFORSEO_LOGIN && process.env.DATAFORSEO_PASSWORD)
     ),
+    hasGoogleCse: Boolean(
+      (row?.googleCseApiKey && row?.googleCseCx) ||
+        (process.env.GOOGLE_CSE_API_KEY && process.env.GOOGLE_CSE_CX)
+    ),
     serperKeyMasked: maskSecret(row?.serperApiKey),
     dataforseoLogin: row?.dataforseoLogin ?? null,
+    googleCseKeyMasked: maskSecret(row?.googleCseApiKey),
+    googleCseCx: row?.googleCseCx ?? null,
   });
 }
 
@@ -26,6 +32,8 @@ export async function PUT(request: Request) {
       serperApiKey?: string | null;
       dataforseoLogin?: string | null;
       dataforseoPassword?: string | null;
+      googleCseApiKey?: string | null;
+      googleCseCx?: string | null;
     };
 
     const existing = await prisma.appSetting.findUnique({
@@ -45,6 +53,14 @@ export async function PUT(request: Request) {
         body.dataforseoPassword !== undefined
           ? body.dataforseoPassword?.trim() || null
           : existing?.dataforseoPassword ?? null,
+      googleCseApiKey:
+        body.googleCseApiKey !== undefined
+          ? body.googleCseApiKey?.trim() || null
+          : existing?.googleCseApiKey ?? null,
+      googleCseCx:
+        body.googleCseCx !== undefined
+          ? body.googleCseCx?.trim() || null
+          : existing?.googleCseCx ?? null,
     };
 
     await prisma.appSetting.upsert({
@@ -59,6 +75,10 @@ export async function PUT(request: Request) {
       hasDataforseo: Boolean(
         (data.dataforseoLogin && data.dataforseoPassword) ||
           (process.env.DATAFORSEO_LOGIN && process.env.DATAFORSEO_PASSWORD)
+      ),
+      hasGoogleCse: Boolean(
+        (data.googleCseApiKey && data.googleCseCx) ||
+          (process.env.GOOGLE_CSE_API_KEY && process.env.GOOGLE_CSE_CX)
       ),
     });
   } catch {

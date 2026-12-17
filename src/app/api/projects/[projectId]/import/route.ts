@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { parseBacklinksInput } from "@/lib/csv-parser";
 import { runProjectAudit } from "@/lib/audit-runner";
 import { prisma } from "@/lib/prisma";
+import { extractDomain, extractExternalUrlsFromText } from "@/lib/url-utils";
 
 export async function POST(
   request: Request,
@@ -18,9 +19,24 @@ export async function POST(
     const body = (await request.json()) as {
       rawText?: string;
       runAudit?: boolean;
+      extractMixedUrls?: boolean;
     };
 
-    const { items, skipped } = parseBacklinksInput(body.rawText ?? "", project.domain);
+    const rawText = body.rawText ?? "";
+    const parsed = body.extractMixedUrls
+      ? {
+          items: extractExternalUrlsFromText(rawText, project.domain).map((url) => ({
+            sourceUrl: url,
+            targetUrl: `https://${project.domain}/`,
+            sourceDomain: extractDomain(url),
+            expectedAnchor: undefined,
+            domainRating: undefined,
+          })),
+          skipped: 0,
+        }
+      : parseBacklinksInput(rawText, project.domain);
+
+    const { items, skipped } = parsed;
     if (items.length === 0) {
       return NextResponse.json(
         {

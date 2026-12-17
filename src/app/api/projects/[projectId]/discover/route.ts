@@ -101,6 +101,8 @@ export async function POST(
       serperApiKey: appSettings?.serperApiKey,
       dataforseoLogin: appSettings?.dataforseoLogin,
       dataforseoPassword: appSettings?.dataforseoPassword,
+      googleCseApiKey: appSettings?.googleCseApiKey,
+      googleCseCx: appSettings?.googleCseCx,
     },
   });
 
