@@ -1,0 +1,117 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Project {
+  id               String     @id @default(cuid())
+  name             String
+  domain           String
+  sitemapUrl       String?
+  lastDiscoveredAt DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+  backlinks        Backlink[]
+  auditRuns        AuditRun[]
+  sitePages        SitePage[]
+
+  @@index([domain])
+}
+
+model SitePage {
+  id                 String    @id @default(cuid())
+  projectId          String
+  project            Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  url                String
+  sitemapSource      String?
+  httpStatus         Int?
+  title              String?
+  metaDescription    String?
+  h1                 String?
+  headingsJson       String?
+  keywordsJson       String?
+  contentSummary     String?
+  wordCount          Int?
+  internalLinksCount Int?
+  externalLinksCount Int?
+  linkableAngle      String?
+  lastCrawledAt      DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([projectId, url])
+  @@index([projectId, wordCount])
+}
+
+model Backlink {
+  id                      String          @id @default(cuid())
+  projectId               String
+  project                 Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sourceUrl               String
+  targetUrl               String
+  sourceDomain            String
+  expectedAnchor          String?
+  domainRating            Int?
+  notes                   String?
+  status                  String          @default("PENDING")
+  sourceHttpStatus        Int?
+  targetHttpStatus        Int?
+  finalTargetUrl          String?
+  relType                 String?
+  foundAnchor             String?
+  contextSnippet          String?
+  healthScore             Int?
+  issueSummary            String?
+  suggestedAction         String?
+  suggestedRedirectTarget String?
+  outreachSubject         String?
+  outreachDraft           String?
+  lastCheckedAt           DateTime?
+  responseTimeMs          Int?
+  errorMessage            String?
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+  checks                  BacklinkCheck[]
+
+  @@unique([projectId, sourceUrl, targetUrl])
+  @@index([projectId, status])
+}
+
+model AuditRun {
+  id           String          @id @default(cuid())
+  projectId    String
+  project      Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  status       String          @default("RUNNING")
+  totalCount   Int             @default(0)
+  checkedCount Int             @default(0)
+  liveCount    Int             @default(0)
+  issueCount   Int             @default(0)
+  startedAt    DateTime        @default(now())
+  completedAt  DateTime?
+  checks       BacklinkCheck[]
+
+  @@index([projectId, startedAt])
+}
+
+model BacklinkCheck {
+  id               String    @id @default(cuid())
+  backlinkId       String
+  backlink         Backlink  @relation(fields: [backlinkId], references: [id], onDelete: Cascade)
+  auditRunId       String?
+  auditRun         AuditRun? @relation(fields: [auditRunId], references: [id], onDelete: SetNull)
+  status           String
+  sourceHttpStatus Int?
+  targetHttpStatus Int?
+  relType          String?
+  foundAnchor      String?
+  healthScore      Int?
+  responseTimeMs   Int?
+  errorMessage     String?
+  checkedAt        DateTime  @default(now())
+
+  @@index([backlinkId, checkedAt])
+}
